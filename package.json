@@ -1,0 +1,18 @@
+{
+  "name": "text2kv",
+  "version": "17.0.0",
+  "description": "TEXT2KV Pro — Cloudflare Worker text/KV storage with modular architecture",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "build:backend": "node build.mjs --backend-only",
+    "build:frontend": "node build.mjs --frontend-only",
+    "deploy": "npm run build && npx wrangler deploy",
+    "dev": "npm run build && npx wrangler dev",
+    "upload-assets": "node scripts/upload-assets.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.20.0",
+    "wrangler": "^3.0.0"
+  }
+}

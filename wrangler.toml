@@ -1,0 +1,70 @@
+name = "text2kv-pro"
+main = "dist/worker.js"
+compatibility_date = "2024-01-01"
+
+# ==========================================
+# Cloudflare Workers 配置文件
+# ==========================================
+# 此文件用于通过 Cloudflare Dashboard 连接 GitHub 仓库部署
+#
+# 部署步骤：
+# 1. 将代码推送到 GitHub 仓库
+# 2. 在 Cloudflare Dashboard > Workers & Pages 中创建 Worker
+# 3. 选择 "Connect to Git" 连接您的 GitHub 仓库
+# 4. Cloudflare 会自动读取此配置文件
+# 5. 配置环境变量和 KV namespace（见下方说明）
+
+# ==========================================
+# KV Namespace 配置
+# ==========================================
+# 需要创建一个 KV namespace 用于存储文档数据
+#
+# 方法一：通过 wrangler CLI 创建
+#   npx wrangler kv:namespace create "KV"
+#   将返回的 id 填入下方
+#
+# 方法二：通过 Cloudflare Dashboard 创建
+#   1. 进入 Workers & Pages > KV
+#   2. 点击 "Create namespace"
+#   3. 名称填 "text2kv_kv"
+#   4. 复制 namespace ID 填入下方
+
+[[kv_namespaces]]
+binding = "KV"
+id = ""  # 👈 在这里填入您的 KV namespace ID
+# preview_id = ""  # 可选：预览环境的 KV namespace ID
+
+# ==========================================
+# 可选：静态资源 KV Namespace
+# ==========================================
+# 如果需要将前端资源存储在独立的 KV namespace（推荐）
+# 取消注释下方配置并填入 namespace ID
+#
+# [[kv_namespaces]]
+# binding = "ASSETS"
+# id = ""  # 👈 ASSETS namespace ID
+# preview_id = ""
+
+# ==========================================
+# 环境变量配置
+# ==========================================
+# 注意：敏感信息（如 TOKEN）应在 Cloudflare Dashboard 中配置
+# 而不是直接写在此文件中
+#
+# 配置位置：Workers & Pages > 您的 Worker > Settings > Variables
+[vars]
+# TOKEN 在 Dashboard 中配置为 Secret
+# MAX_AGE = "604800"  # Cookie 有效期（秒），默认 7 天
+
+# ==========================================
+# 构建配置
+# ==========================================
+# Cloudflare 会在部署时自动运行构建命令
+[build]
+command = "node build-simple.mjs"
+# cwd = "/"  # 构建命令的工作目录
+
+[build.upload]
+format = "service-worker"
+# 上传 dist 目录中的 worker.js
+main = "./dist/worker.js"

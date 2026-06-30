@@ -48,12 +48,6 @@ let historySettingsLoaded = false;
 let autosaveTid = null;
 virtShown = pageSize;
 
-  docs, folders, current, menuTarget, currentShareKey, currentShareOriginalKey,
-  searchState, renderedList, virtShown, kbdIdx, kbdMode, previewMode,
-  currentFolderFilter, isDirty, isLoading, sharesCache, sharesPage, sharesPageSize,
-  ls, EXTS, defaultExt, openMode, namingMode, pageSize, autosaveMs, fontSize,
-  showLineNums, historyDays, historyMaxVersions, historySettingsLoaded, autosaveTid,
-};
 
 // Mutable state setters
 function setDocs(d) { docs = d; }
@@ -85,6 +79,11 @@ function setHistoryDays(d) { historyDays = d; }
 function setHistoryMaxVersions(v) { historyMaxVersions = v; }
 function setHistorySettingsLoaded(l) { historySettingsLoaded = l; }
 function setAutosaveTid(t) { autosaveTid = t; }
+
+// Deferred openDoc reference (shared across list, history-ui, shares-ui)
+let _openDoc = null;
+function setOpenDocFn(fn) { _openDoc = fn; }
+function callOpenDoc(key, preview) { if (_openDoc) _openDoc(key, preview); }
 
 // Doc index helpers
 function patchDoc(f) {
@@ -507,11 +506,8 @@ function addSentinel(listEl) {
   obs.observe(s);
 }
 
-// openDoc is imported from doc-actions but we need it here for click handlers
-// We'll use a deferred import to avoid circular dependency
-let _openDoc = null;
-function setOpenDocFn(fn) { _openDoc = fn; }
-function openDoc(key) { if (_openDoc) _openDoc(key); }
+// openDoc is deferred via state.js to avoid circular dependency
+function openDoc(key) { callOpenDoc(key); }
 
 
 // ===== src/frontend/doc-actions.js =====
@@ -1339,10 +1335,8 @@ function initSharesUI() {
   });
 }
 
-// Deferred import to avoid circular dependency
-let _openDoc = null;
-function setOpenDocFn(fn) { _openDoc = fn; }
-function openDoc(key) { if (_openDoc) _openDoc(key); }
+// openDoc is deferred via state.js to avoid circular dependency
+function openDoc(key) { callOpenDoc(key); }
 
 
 // ===== src/frontend/history-ui.js =====
@@ -1402,7 +1396,7 @@ async function showHistoryModal(key) {
         await api('history-restore', { key, snapKey: v.snapKey });
         closeModal('histModal');
         notify('已恢复到 ' + new Date(v.ts).toLocaleString('zh-CN'));
-        await _openDoc(key, !previewMode);
+        await callOpenDoc(key, !previewMode);
         setIsDirty(false); updateDirtyTitle();
       } catch (e) { notify('恢复失败：' + e.message); }
     });
@@ -1412,9 +1406,6 @@ async function showHistoryModal(key) {
   });
 }
 
-// Deferred import to avoid circular dependency
-let _openDoc = null;
-function setOpenDocFn(fn) { _openDoc = fn; }
 
 
 // ===== src/frontend/find-bar.js =====
@@ -1499,10 +1490,8 @@ function initFindBar() {
 // TEXT2KV Pro v17.0 — Frontend main entry point
 
 
-// Wire up deferred openDoc references
+// Wire up deferred openDoc reference (shared via state.js)
 setOpenDocFn(openDoc);
-setSharesOpenDocFn(openDoc);
-setHistoryOpenDocFn(openDoc);
 
 // Initialize all modules
 initModals();

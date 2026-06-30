@@ -31,8 +31,8 @@ compatibility_date = "2024-01-01"
 
 # [[kv_namespaces]]
 # binding = "KV"
-# id = "YOUR_KV_NAMESPACE_ID"  # 👈 取消注释并填入您的 KV namespace ID
-# preview_id = "YOUR_KV_PREVIEW_NAMESPACE_ID"
+# id = "4a2b9ab88d464943a3a8b9c95706c46e"  # 👈 取消注释并填入您的 KV namespace ID
+# preview_id = "4a2b9ab88d464943a3a8b9c95706c46e"
 
 # ==========================================
 # 可选：静态资源 KV Namespace
@@ -42,8 +42,8 @@ compatibility_date = "2024-01-01"
 #
 # [[kv_namespaces]]
 # binding = "ASSETS"
-# id = "YOUR_ASSETS_NAMESPACE_ID"
-# preview_id = "YOUR_ASSETS_PREVIEW_NAMESPACE_ID"
+# id = "4a2b9ab88d464943a3a8b9c95706c46e"
+# preview_id = "4a2b9ab88d464943a3a8b9c95706c46e
 
 # ==========================================
 # 环境变量配置

@@ -29,10 +29,10 @@ compatibility_date = "2024-01-01"
 #   3. 名称填 "text2kv_kv"
 #   4. 复制 namespace ID 填入下方
 
-# [[kv_namespaces]]
-# binding = "KV"
-# id = "4a2b9ab88d464943a3a8b9c95706c46e"  # 👈 取消注释并填入您的 KV namespace ID
-# preview_id = "4a2b9ab88d464943a3a8b9c95706c46e"
+ [[kv_namespaces]]
+ binding = "KV"
+ id = "4a2b9ab88d464943a3a8b9c95706c46e"  # 👈 取消注释并填入您的 KV namespace ID
+ preview_id = "4a2b9ab88d464943a3a8b9c95706c46e"
 
 # ==========================================
 # 可选：静态资源 KV Namespace
@@ -40,10 +40,10 @@ compatibility_date = "2024-01-01"
 # 如果需要将前端资源存储在独立的 KV namespace（推荐）
 # 取消注释下方配置并填入 namespace ID
 #
-# [[kv_namespaces]]
-# binding = "ASSETS"
-# id = "4a2b9ab88d464943a3a8b9c95706c46e"
-# preview_id = "4a2b9ab88d464943a3a8b9c95706c46e
+ [[kv_namespaces]]
+ binding = "ASSETS"
+ id = "4a2b9ab88d464943a3a8b9c95706c46e"
+ preview_id = "4a2b9ab88d464943a3a8b9c95706c46e
 
 # ==========================================
 # 环境变量配置

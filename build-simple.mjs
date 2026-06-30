@@ -22,6 +22,7 @@ function processModule(filePath, keepExportDefault = false) {
   const lines = code.split('\n');
   const outputLines = [];
   let inImport = false; // 跟踪多行 import 语句
+  let inExportBlock = false; // 跟踪多行 export { ... } 块
   
   for (let line of lines) {
     const trimmed = line.trim();
@@ -33,6 +34,15 @@ function processModule(filePath, keepExportDefault = false) {
         inImport = false;
       }
       // 即使 import 结束也跳过此行
+      continue;
+    }
+    
+    // 处理多行 export { ... } 块的续行
+    if (inExportBlock) {
+      // 检查 export 块是否结束（包含 }; 或 }）
+      if (/^}\s*;?\s*$/.test(trimmed)) {
+        inExportBlock = false;
+      }
       continue;
     }
     
@@ -82,8 +92,14 @@ function processModule(filePath, keepExportDefault = false) {
       continue;
     }
     
-    // 跳过 export { ... } 重新导出
+    // 跳过 export { ... } 重新导出（单行和多行）
     if (/^export\s*\{/.test(trimmed)) {
+      // 单行 export { ... }; — 直接跳过
+      if (/}\s*;?\s*$/.test(trimmed)) {
+        continue;
+      }
+      // 多行 export { ... } — 进入 export block 模式
+      inExportBlock = true;
       continue;
     }
     

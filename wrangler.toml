@@ -29,10 +29,10 @@ compatibility_date = "2024-01-01"
 #   3. 名称填 "text2kv_kv"
 #   4. 复制 namespace ID 填入下方
 
-[[kv_namespaces]]
-binding = "KV"
-id = ""  # 👈 在这里填入您的 KV namespace ID
-# preview_id = ""  # 可选：预览环境的 KV namespace ID
+# [[kv_namespaces]]
+# binding = "KV"
+# id = "YOUR_KV_NAMESPACE_ID"  # 👈 取消注释并填入您的 KV namespace ID
+# preview_id = "YOUR_KV_PREVIEW_NAMESPACE_ID"
 
 # ==========================================
 # 可选：静态资源 KV Namespace
@@ -42,8 +42,8 @@ id = ""  # 👈 在这里填入您的 KV namespace ID
 #
 # [[kv_namespaces]]
 # binding = "ASSETS"
-# id = ""  # 👈 ASSETS namespace ID
-# preview_id = ""
+# id = "YOUR_ASSETS_NAMESPACE_ID"
+# preview_id = "YOUR_ASSETS_PREVIEW_NAMESPACE_ID"
 
 # ==========================================
 # 环境变量配置
@@ -52,9 +52,13 @@ id = ""  # 👈 在这里填入您的 KV namespace ID
 # 而不是直接写在此文件中
 #
 # 配置位置：Workers & Pages > 您的 Worker > Settings > Variables
-[vars]
-# TOKEN 在 Dashboard 中配置为 Secret
+# [vars]
+# TOKEN 在 Dashboard 中配置为 Secret（加密存储）
 # MAX_AGE = "604800"  # Cookie 有效期（秒），默认 7 天
+#
+# ⚠️ 重要：TOKEN 必须在 Cloudflare Dashboard 中配置为 Secret
+# 配置路径：Workers & Pages > 您的 Worker > Settings > Variables and Secrets
+# 添加变量名：TOKEN，类型选择：Secret（加密）
 
 # ==========================================
 # 构建配置
@@ -62,9 +66,3 @@ id = ""  # 👈 在这里填入您的 KV namespace ID
 # Cloudflare 会在部署时自动运行构建命令
 [build]
 command = "node build-simple.mjs"
-# cwd = "/"  # 构建命令的工作目录
-
-[build.upload]
-format = "service-worker"
-# 上传 dist 目录中的 worker.js
-main = "./dist/worker.js"

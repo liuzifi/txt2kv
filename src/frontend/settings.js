@@ -5,9 +5,12 @@ import {
   fontSize, showLineNums, historyDays, historyMaxVersions, historySettingsLoaded,
   setDefaultExt, setOpenMode, setNamingMode, setPageSize, setAutosaveMs,
   setFontSize, setShowLineNums, setHistoryDays, setHistoryMaxVersions, setHistorySettingsLoaded,
+  patchDoc, searchState,
 } from './state.js';
 import { api, notify } from './utils.js';
 import { applyFont, applyLineNumbers } from './editor.js';
+import { applySearch } from './search.js';
+import { openTagManager } from './tags.js';
 
 export function buildSettingsPanel() {
   const p = document.getElementById('sPanel');
@@ -132,23 +135,15 @@ async function uploadAll(e) {
   for (const key of keys) {
     try {
       const res = await api('save', { key, value: String(data[key] ?? '') });
-      const { patchDoc } = await import('./state.js');
       patchDoc({ key, ts: res.timestamp || Date.now(), summary: String(data[key] || '').replace(/\s+/g, ' ').trim().slice(0, 120), tags: [] });
       ok++;
     } catch { fail++; }
   }
-  const { applySearch } = await import('./search.js');
-  const { searchState } = await import('./state.js');
   applySearch(searchState.q);
   notify('上传：' + ok + '成功' + (fail ? ',' + fail + '失败' : ''));
   e.target.value = '';
 }
 
-// Tag manager import (lazy to avoid circular deps)
-async function openTagManager() {
-  const { openTagManager: _open } = await import('./tags.js');
-  _open();
-}
 
 export function initSettings() {
   document.getElementById('btnSettings').addEventListener('click', e => {

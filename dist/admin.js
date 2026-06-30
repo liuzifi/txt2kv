@@ -951,23 +951,15 @@ async function uploadAll(e) {
   for (const key of keys) {
     try {
       const res = await api('save', { key, value: String(data[key] ?? '') });
-      const { patchDoc } = await import('./state.js');
       patchDoc({ key, ts: res.timestamp || Date.now(), summary: String(data[key] || '').replace(/\s+/g, ' ').trim().slice(0, 120), tags: [] });
       ok++;
     } catch { fail++; }
   }
-  const { applySearch } = await import('./search.js');
-  const { searchState } = await import('./state.js');
   applySearch(searchState.q);
   notify('上传：' + ok + '成功' + (fail ? ',' + fail + '失败' : ''));
   e.target.value = '';
 }
 
-// Tag manager import (lazy to avoid circular deps)
-async function openTagManager() {
-  const { openTagManager: _open } = await import('./tags.js');
-  _open();
-}
 
 function initSettings() {
   document.getElementById('btnSettings').addEventListener('click', e => {
@@ -1411,8 +1403,6 @@ async function showHistoryModal(key) {
         closeModal('histModal');
         notify('已恢复到 ' + new Date(v.ts).toLocaleString('zh-CN'));
         await _openDoc(key, !previewMode);
-        const { setIsDirty } = await import('./state.js');
-        const { updateDirtyTitle } = await import('./editor.js');
         setIsDirty(false); updateDirtyTitle();
       } catch (e) { notify('恢复失败：' + e.message); }
     });

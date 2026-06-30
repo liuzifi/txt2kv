@@ -1,6 +1,6 @@
 // TEXT2KV Pro v17.0 — Share API handlers
 
-import { SHARE_PREFIX } from './constants.js';
+import { SHARE_PREFIX, EXT_MAP } from './constants.js';
 import { mkShareKey, jsonResp } from './utils.js';
 
 export async function apiShare(KV, req) {
@@ -54,7 +54,6 @@ export async function apiDeleteShare(KV, req) {
 }
 
 export async function handleShare(KV, raw) {
-  const EXT_MAP = (await import('./constants.js')).EXT_MAP;
   let shareKey = raw, ext = null;
   for (const e of Object.keys(EXT_MAP)) {
     if (raw.endsWith('.' + e)) { shareKey = raw.slice(0, -(e.length + 1)); ext = e; break; }

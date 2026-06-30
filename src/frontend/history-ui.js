@@ -1,7 +1,8 @@
 // TEXT2KV Pro v17.0 — History UI module
 
-import { previewMode } from './state.js';
+import { previewMode, setIsDirty } from './state.js';
 import { api, notify, openModal, closeModal } from './utils.js';
+import { updateDirtyTitle } from './editor.js';
 
 export async function showHistoryModal(key) {
   document.getElementById('histTitle').textContent = '🕐 ' + key + ' · 历史版本';
@@ -57,8 +58,6 @@ export async function showHistoryModal(key) {
         closeModal('histModal');
         notify('已恢复到 ' + new Date(v.ts).toLocaleString('zh-CN'));
         await _openDoc(key, !previewMode);
-        const { setIsDirty } = await import('./state.js');
-        const { updateDirtyTitle } = await import('./editor.js');
         setIsDirty(false); updateDirtyTitle();
       } catch (e) { notify('恢复失败：' + e.message); }
     });

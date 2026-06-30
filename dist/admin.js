@@ -1,5 +1,3 @@
-// TEXT2KV Pro - Frontend (Built)
-
 (function() {
 "use strict";
 
@@ -50,7 +48,6 @@ let historySettingsLoaded = false;
 let autosaveTid = null;
 virtShown = pageSize;
 
-{
   docs, folders, current, menuTarget, currentShareKey, currentShareOriginalKey,
   searchState, renderedList, virtShown, kbdIdx, kbdMode, previewMode,
   currentFolderFilter, isDirty, isLoading, sharesCache, sharesPage, sharesPageSize,
@@ -123,6 +120,7 @@ function toPyi(s) { let o = ''; for (const c of String(s || '')) o += pyi(c); re
 function idx(d) {
   return { ...d, _kl: d.key.toLowerCase(), _sl: (d.summary || '').toLowerCase(), _ki: toPyi(d.key), _si: toPyi(d.summary || ''), _tl: (d.tags || []).join(' ').toLowerCase() };
 }
+
 
 // ===== src/frontend/utils.js =====
 // TEXT2KV Pro v17.0 — Frontend utility functions
@@ -208,13 +206,9 @@ function initModals() {
   });
 }
 
+
 // ===== src/frontend/search.js =====
 // TEXT2KV Pro v17.0 — Search module
-
-import {
-  docs, searchState, renderedList, virtShown, kbdIdx, kbdMode, pageSize,
-  ls, toPyi, idx, setSearchState, setRenderedList, setVirtShown, setKbdIdx, setKbdMode,
-} from './state.js';
 
 
 const siEl = document.getElementById('si');
@@ -365,16 +359,10 @@ function handleSearchKey(e) {
   setKbdIdx(-1); setKbdMode('list');
 }
 
-{ saveRecent, renderRecent, showRecent, hideRecent };
+
 
 // ===== src/frontend/list.js =====
 // TEXT2KV Pro v17.0 — List rendering module
-
-import {
-  docs, folders, current, searchState, renderedList, virtShown, pageSize,
-  ls, patchDoc, removeDoc, setCurrent,
-} from './state.js';
-
 
 
 function renderList() {
@@ -525,20 +513,9 @@ let _openDoc = null;
 function setOpenDocFn(fn) { _openDoc = fn; }
 function openDoc(key) { if (_openDoc) _openDoc(key); }
 
+
 // ===== src/frontend/doc-actions.js =====
 // TEXT2KV Pro v17.0 — Document actions (open, save, new, menu, rename, delete, etc.)
-
-import {
-  docs, folders, current, previewMode, isDirty, isLoading, defaultExt,
-  openMode, namingMode, autosaveMs, autosaveTid, menuTarget,
-  ls, patchDoc, removeDoc, idx,
-  setCurrent, setIsDirty, setIsLoading, setAutosaveTid, setPreviewMode,
-} from './state.js';
-
-
-
-
-
 
 
 async function openDoc(key, forceEdit = false) {
@@ -787,15 +764,11 @@ function initDocActions() {
   });
 }
 
-{ saveDoc, newDoc, openDoc };
+
 
 // ===== src/frontend/editor.js =====
 // TEXT2KV Pro v17.0 — Editor module (line numbers, preview, font, dirty title)
 
-import {
-  current, isDirty, previewMode, fontSize, showLineNums,
-  setCurrent, setIsDirty, setPreviewMode, setFontSize, setShowLineNums,
-} from './state.js';
 
 function updateDirtyTitle() {
   const title = document.getElementById('curTitle');
@@ -850,15 +823,9 @@ function initEditor() {
   });
 }
 
+
 // ===== src/frontend/settings.js =====
 // TEXT2KV Pro v17.0 — Settings panel module
-
-import {
-  docs, ls, EXTS, defaultExt, openMode, namingMode, pageSize, autosaveMs,
-  fontSize, showLineNums, historyDays, historyMaxVersions, historySettingsLoaded,
-  setDefaultExt, setOpenMode, setNamingMode, setPageSize, setAutosaveMs,
-  setFontSize, setShowLineNums, setHistoryDays, setHistoryMaxVersions, setHistorySettingsLoaded,
-} from './state.js';
 
 
 function buildSettingsPanel() {
@@ -1017,11 +984,9 @@ function initSettings() {
   });
 }
 
+
 // ===== src/frontend/tags.js =====
 // TEXT2KV Pro v17.0 — Tags management module
-
-
-
 
 
 let tagsKey = null;
@@ -1177,14 +1142,10 @@ function initTagManager() {
   document.getElementById('tagMgrRefresh').addEventListener('click', renderTagManager);
 }
 
+
 // ===== src/frontend/shares-ui.js =====
 // TEXT2KV Pro v17.0 — Shares UI module
 
-import {
-  currentShareKey, currentShareOriginalKey, sharesCache, sharesPage, sharesPageSize,
-  setCurrentShareKey, setCurrentShareOriginalKey, setSharesCache, setSharesPage, setSharesPageSize,
-  ls,
-} from './state.js';
 
 async function showDocShare(key) {
   document.getElementById('dsTitle').textContent = '📎 ' + key + ' 的分享';
@@ -1391,9 +1352,9 @@ let _openDoc = null;
 function setOpenDocFn(fn) { _openDoc = fn; }
 function openDoc(key) { if (_openDoc) _openDoc(key); }
 
+
 // ===== src/frontend/history-ui.js =====
 // TEXT2KV Pro v17.0 — History UI module
-
 
 
 async function showHistoryModal(key) {
@@ -1465,9 +1426,9 @@ async function showHistoryModal(key) {
 let _openDoc = null;
 function setOpenDocFn(fn) { _openDoc = fn; }
 
+
 // ===== src/frontend/find-bar.js =====
 // TEXT2KV Pro v17.0 — Find & Replace bar module
-
 
 
 const findBarEl = document.getElementById('findBar');
@@ -1542,21 +1503,10 @@ function initFindBar() {
   document.getElementById('findOpenBtn').addEventListener('click', openFindBar);
 }
 
-{ openFindBar };
+
 
 // ===== src/frontend/admin.js =====
 // TEXT2KV Pro v17.0 — Frontend main entry point
-
-
-
-
-
-
-
-
-
-
-
 
 
 // Wire up deferred openDoc references
@@ -1659,5 +1609,6 @@ async function init() {
 }
 
 init();
+
 
 })();

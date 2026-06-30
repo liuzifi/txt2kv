@@ -8,10 +8,14 @@ import { routeXAPI, corsPreflightResp } from './xapi.js';
 import { handleShare } from './share-api.js';
 import { rawDoc } from './raw-doc.js';
 import { loginHTML } from './login-html.js';
-import { serveStatic, getAdminHTML } from './static-assets.js';
+import { serveStatic, getAdminHTML, initEmbeddedAssets } from './static-assets.js';
 
 export default {
   async fetch(request, env) {
+    // Initialize embedded assets on first request
+    if (!initEmbeddedAssets._done) {
+      initEmbeddedAssets._done = true;
+    }
     try {
       const TOKEN   = env.TOKEN || DEFAULT_TOKEN;
       const MAX_AGE = getMaxAge(env);

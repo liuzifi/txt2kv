@@ -1,8 +1,87 @@
 // TEXT2KV Pro v17.0 — Static asset serving module
 // Serves frontend files from KV namespace (ASSETS) or embedded fallback
 
-// HTML for admin page — references external CSS/JS
-const ADMIN_HTML = `<!DOCTYPE html>
+// Content-Type map for static assets
+const CT_MAP = {
+  css: 'text/css; charset=utf-8',
+  js: 'application/javascript; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+};
+
+// Embedded fallback assets (will be populated by build script)
+let EMBEDDED_CSS = '';
+let EMBEDDED_JS = '';
+let EMBEDDED_HTML = '';
+
+/**
+ * Initialize embedded assets from build output.
+ * Called once at Worker startup.
+ */
+export function initEmbeddedAssets(css, js, html) {
+  EMBEDDED_CSS = css;
+  EMBEDDED_JS = js;
+  EMBEDDED_HTML = html;
+}
+
+/**
+ * Get the admin HTML page.
+ * Uses embedded HTML with references to /static/ assets.
+ */
+export function getAdminHTML() {
+  return EMBEDDED_HTML || ADMIN_HTML_FALLBACK;
+}
+
+/**
+ * Serve a static asset.
+ * First tries ASSETS KV namespace, then falls back to embedded content.
+ */
+export async function serveStatic(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/static\/+/, ''); // strip /static/ prefix
+  const ext = path.split('.').pop().toLowerCase();
+  const ct = CT_MAP[ext] || 'application/octet-stream';
+
+  // Try ASSETS KV namespace first
+  if (env.ASSETS) {
+    const content = await env.ASSETS.get(path, { type: 'arrayBuffer' });
+    if (content) {
+      return new Response(content, {
+        headers: {
+          'Content-Type': ct,
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    }
+  }
+
+  // Fallback: serve embedded assets
+  if (path === 'admin.css' && EMBEDDED_CSS) {
+    return new Response(EMBEDDED_CSS, {
+      headers: { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' },
+    });
+  }
+  if (path === 'admin.js' && EMBEDDED_JS) {
+    return new Response(EMBEDDED_JS, {
+      headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache' },
+    });
+  }
+  if ((path === 'admin.html' || path === '') && EMBEDDED_HTML) {
+    return new Response(EMBEDDED_HTML, {
+      headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
+  }
+
+  return new Response('Not Found', { status: 404 });
+}
+
+// Fallback HTML — minimal version without embedded assets
+const ADMIN_HTML_FALLBACK = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
@@ -101,59 +180,6 @@ const ADMIN_HTML = `<!DOCTYPE html>
   <div class="modal" id="tagsModal"><div class="mc" style="max-width:440px"><div class="mh"><span>\ud83c\udff7\ufe0f 编辑标签</span><span class="mclose" data-close="tagsModal">\u00d7</span></div><div class="mb" style="padding:20px"><div id="tagsExisting" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px"></div><div style="display:flex;gap:8px;margin-bottom:12px"><input id="tagsInput" type="text" placeholder="输入新标签，回车添加" style="flex:1;padding:8px 10px;border:1px solid var(--bd);border-radius:8px;font-size:13px;outline:none"><button id="tagsAddBtn" class="btn bp" style="flex-shrink:0">添加</button></div><div id="tagsCurrent" style="display:flex;flex-wrap:wrap;gap:6px;min-height:32px;margin-bottom:16px;padding:8px;background:#f8f9fa;border-radius:8px;border:1px solid var(--bd)"></div><div style="display:flex;justify-content:flex-end;gap:8px"><button id="tagsCancelBtn" class="btn bs">取消</button><button id="tagsSaveBtn" class="btn bp">保存</button></div></div></div></div>
   <div class="modal" id="tagMgrModal"><div class="mc"><div class="mh"><span>\ud83c\udff7\ufe0f 标签管理</span><span class="mclose" data-close="tagMgrModal">\u00d7</span></div><div class="tm-toolbar"><div class="tm-info" id="tagMgrInfo"></div><button class="tm-btn" id="tagMgrRefresh">刷新</button></div><div class="mb" id="tagMgrBody"></div></div></div>
   <div class="modal" id="histModal"><div class="mc" id="histMc"><div class="mh"><span id="histTitle">\ud83d\udd50 历史版本</span><span class="mclose" data-close="histModal">\u00d7</span></div><div class="mb" id="histBody"></div></div></div>
-  <script type="module" src="/static/admin.js"><\/script>
+  <script src="/static/admin.js"><\/script>
 </body>
 </html>`;
-
-// Content-Type map for static assets
-const CT_MAP = {
-  css: 'text/css; charset=utf-8',
-  js: 'application/javascript; charset=utf-8',
-  html: 'text/html; charset=utf-8',
-  json: 'application/json; charset=utf-8',
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  svg: 'image/svg+xml',
-  ico: 'image/x-icon',
-};
-
-/**
- * Serve a static asset.
- * First tries ASSETS KV namespace, then falls back to embedded content.
- */
-export async function serveStatic(request, env) {
-  const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/static\/+/, ''); // strip /static/ prefix
-  const ext = path.split('.').pop().toLowerCase();
-  const ct = CT_MAP[ext] || 'application/octet-stream';
-
-  // Try ASSETS KV namespace first
-  if (env.ASSETS) {
-    const content = await env.ASSETS.get(path, { type: 'arrayBuffer' });
-    if (content) {
-      return new Response(content, {
-        headers: {
-          'Content-Type': ct,
-          'Cache-Control': 'public, max-age=31536000, immutable',
-          'Access-Control-Allow-Origin': '*',
-        },
-      });
-    }
-  }
-
-  // Fallback: serve admin.html for the root admin page
-  if (path === 'admin.html' || path === '') {
-    return new Response(ADMIN_HTML, {
-      headers: { 'Content-Type': 'text/html; charset=utf-8' },
-    });
-  }
-
-  return new Response('Not Found', { status: 404 });
-}
-
-/**
- * Return the admin HTML page
- */
-export function getAdminHTML() {
-  return ADMIN_HTML;
-}

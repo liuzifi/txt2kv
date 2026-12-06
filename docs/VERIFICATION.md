@@ -4,7 +4,7 @@
 
 ## v1.0.3 修复与验证（2026-12-06）
 
-版本 1.0.3 / versionCode 4，仅修改 txt2kv-publish。发布前远程 main 经 GitHub MCP 重读为 e5b8e95af00be695ebc70bce19cc938eae6eea70，v1.0.3 tag 不存在；既有公开仓库和 production 环境存在。本节逐步补充本版本实际结果，以下历史版本结果不代表本版本已完成。
+版本 1.0.3 / versionCode 4，仅修改 txt2kv-publish。发布前远程 main 经 GitHub MCP 重读为 e5b8e95af00be695ebc70bce19cc938eae6eea70，v1.0.3 tag 不存在；既有公开仓库和 production 环境存在。本版本本地正式构建、普通/正式 CI、latest Release 与公开下载独立验签均已完成，以下历史版本结果单独保留。
 
 根因与修复：
 
@@ -24,7 +24,17 @@
 - 本地正式 APK 12,560,888 bytes；SHA-256 0792e299bf2fe0ef4e4aac1e98639a158f2601e2c43e42d4b584134263a052ec。apksigner 与 aapt 门禁通过：app.text2kv，1.0.3 / code 4，非 debuggable；证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版一致。
 - Wrapper / version-tag / Android XML / whitespace / credential pattern 和 git diff --check 通过；提交前历史 160 个 Git blob 敏感扫描通过。公开下载验证工具改为优先使用当前项目已有 SDK，保留旧兄弟目录兼容，不下载工具链。
 
-远程 CI 与公开下载结果待本版本发布后独立记录，不沿用本地数量作为远程报告统计。
+远程已取得证据：
+
+- 发布提交 [c859396e3bbe6e411f3335f9e30fdb48a6cddeab](https://github.com/liuzifi/txt2kv/commit/c859396e3bbe6e411f3335f9e30fdb48a6cddeab)，父提交 e5b8e95；普通快进上传，无 force、无历史改写。上传后 GitHub MCP 重读 main 一致；v1.0.3 tag 创建前核对不存在，创建后重读指向该提交。
+- [Android CI 47686181900](https://github.com/liuzifi/txt2kv/actions/runs/47686181900) completed / success。实际下载报告，Linux debug JUnit XML 为 109 tests、0 failures/errors/skipped；debug lint 0 errors / 11 warnings（OldTargetApi 1、GradleDependency 9、DataExtractionRules 1），与本地 10 warnings 分别记录。报告与日志保存在被忽略的 dist/remote-v1.0.3，日志按实际签名密码内存匹配扫描通过。
+- [Signed Android release 47686762823](https://github.com/liuzifi/txt2kv/actions/runs/47686762823) completed / success。逐步骤重读：tag/版本门禁、SDK、持久密钥恢复、Tests/lint/signed release、签名/包名/版本/证书连续性、发布与重新下载校验、密钥清理均 success。该流程未上传 release XML/lint 报告，不沿用本地数量作为远程 release 精确统计。实际下载日志并按实际签名密码内存匹配扫描通过。
+- [Release v1.0.3](https://github.com/liuzifi/txt2kv/releases/tag/v1.0.3)，ID 471443074，非 draft、非 prerelease；latest API 重读确认为 v1.0.3。三个资产均实际从公开 latest/download 下载，SHA256SUMS 完整覆盖 APK/manifest，逐项 SHA-256 与 GitHub API digest 匹配。
+- 公开 APK 12,560,888 bytes，SHA-256 6e447104fba7930df911a59bc6784151aeee356b9953c63d1183d92988fa6cab；version.json 2,560 bytes，SHA-256 8b8e9ae50d5ca122e5ac4b0cf8150e61e44c18283b1a54aeedffc8cffd3a0008；SHA256SUMS 164 bytes，SHA-256 fe3144a2e680e6845cf74fc686262905d245d3c994eb36882a440ffa0cada6e9。
+- 独立 apksigner 验证 APK v2、单签名者 RSA 3072，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版及本地密钥一致。aapt/manifest 确认 app.text2kv、1.0.3 / code 4、minSdk 26 / targetSdk 35、非 debuggable。
+- 本地与远程 APK 哈希分别记录，不声明跨工具链逐字节可复现。下载资产、verification.json、Release 元数据、两类 CI 日志/状态与普通 CI 报告保存在被忽略的 dist/remote-v1.0.3。
+
+提交前扫描 55 份本地构建/daemon 日志，未发现实际签名密码明文。暂存检查发现三个新增 Kotlin 文件为 CRLF，统一为 LF 后检查通过再提交，未改变代码逻辑。
 
 设备边界：没有用户真机日志、可用设备或模拟器验收。实际 Room/fake API 的 JVM 集成回归不是生产端到端或设备证明，不能宣称用户问题已真机消除；安装升级、实际输入法、TalkBack、旋转、WorkManager 调度仍待设备验证。
 

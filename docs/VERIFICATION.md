@@ -1,6 +1,20 @@
-# 本地验证记录
+# 构建与发布验证记录
 
-验证日期：2026-12-06。范围为本地 Android 工程；未上传仓库、未执行远程工作流、未修改生产服务。
+验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
+
+## GitHub v1.0.0 发布实测
+
+- 公开仓库：https://github.com/liuzifi/txt2kv ，默认分支 main。原工程逐文件 Git blob 比对一致后移至 legacy-web，原始提交 80917b2c1cba9574657894a414115b8bed09b1ed 仍为当前提交祖先；未强推或重写历史。
+- 源码导入提交：5e4371dbf4f7f0f757468d94e655eac20fc9abba。正式 tag v1.0.0 对应提交：eea305c665b3c8e54ebd0e6f07ebb403125f6364；版本配置为 versionName 1.0.0、versionCode 1。
+- [Linux CI 47634980694](https://github.com/liuzifi/txt2kv/actions/runs/47634980694)：success，标准基础 Android 35 / Build Tools 35.0.0，testDebugUnitTest、lintDebug、assembleDebug 与 debug APK 验签成功；Gradle BUILD SUCCESSFUL in 3m 39s。先前导入提交的 CI 因文档提交被并发规则取消，没有失败构建。
+- [正式发布 47635383529](https://github.com/liuzifi/txt2kv/actions/runs/47635383529)：success；tag/HEAD 门禁、SDK 安装、正式签名配置、testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease、assembleRelease、证书/包名/版本校验、发布后下载哈希与签名材料清理步骤全部成功；Gradle BUILD SUCCESSFUL in 3m 56s。
+- production 五项签名 Secrets 以 GitHub 公钥 sealed box 加密配置，写后重读名称确认；扫描远程日志未发现实际签名密码、原始密钥库 Base64 或凭据明文。签名及 DPAPI 文件未进入仓库。
+- [Release v1.0.0](https://github.com/liuzifi/txt2kv/releases/tag/v1.0.0)：非 draft、非 prerelease，作为 latest 发布；Release ID 471071216。包含版本化 APK、version.json 和 SHA256SUMS，三项资产均已公开实际下载。
+- 通过 [独立验证工具](../tools/verify_remote_release.py) 从公开 latest 入口下载到本地 dist/remote-v1.0.0；三项资产 12,478,968 / 808 / 164 字节。SHA256SUMS、manifest、Android apksigner、aapt 均验证通过。包名 app.text2kv，versionName 1.0.0，versionCode 1，min SDK 26，target SDK 35，非 debuggable，单签名 RSA 3072 / APK v2。
+- 远程 APK SHA-256：c611c2b4a4a03e0680224fc00580ad594f4908b511c3a34936b9d68e2e32755e。
+- 正式证书 SHA-256：bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf；与两份既有本地正式签名完全一致。
+- 本机早期 APK 的哈希与远程不同；远程采用标准 SDK 且包含默认更新源配置，未声明可重复构建字节一致。Android 更新源默认为 liuzifi/txt2kv，README 顶部固定 latest 入口。
+- 下载直链：https://github.com/liuzifi/txt2kv/releases/download/v1.0.0/text2kv-v1.0.0.apk 。设备安装、跨版本更新及交互集成尚未实测，详见本文末尾边界。
 
 ## 实际执行结果
 
@@ -46,7 +60,7 @@ Gradle Wrapper JAR SHA-256：498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80f
 
 本机下载的 Android 35 平台实际来自 ext15 扩展包。基础平台包多次受网络截断或停滞影响未成功获取；为完成本地编译，将隔离 SDK 的平台元数据调整为基础 API 35，删除不兼容的包 XML 后使用旧式属性发现。编译使用 ext15 的平台类库，因此这次本地成功不能替代标准基础 SDK 的干净构建验证。APK 元数据也包含平台版本名称 15，不能据此认定标准 SDK 产物完全一致。
 
-CI 使用官方 SDK 管理器安装基础 Android 35，不调用本地 SDK 修正工具；远程 Linux 构建仍待首次运行。首次 lint 曾因 TLS 依赖下载失败，重试后成功。
+CI 使用官方 SDK 管理器安装基础 Android 35，不调用本地 SDK 修正工具；本次远程 Linux 普通与正式构建均已成功，解除标准 SDK 干净构建未验证的限制。本地首次 lint 曾因 TLS 依赖下载失败，重试后成功。
 
 ## 本次修复
 
@@ -66,7 +80,7 @@ CI 使用官方 SDK 管理器安装基础 Android 35，不调用本地 SDK 修�
 
 没有真机或模拟器验收：Keystore 重启持久化、Room 进程重建、WorkManager 调度、断网恢复、多设备冲突、上传成功后客户端超时、分享与历史接口、系统文件选择器与更新安装仍需授权测试环境验证。当前单元测试不覆盖这些集成行为。
 
-已生成独立正式密钥和正式签名 APK，已实测本机备份恢复及本地证书连续性检查；未执行 GitHub 资产上传、远程发布或更新安装。README 顶部使用仓库相对 latest 链接，首次远程正式发布后才有可下载资产。
+已生成独立正式密钥，实测本机备份恢复、GitHub 正式发布、公开资产下载及证书连续性检查；尚未执行设备更新安装。README 顶部 latest 链接已有正式可下载资产。
 
 界面尚未完成小屏、横屏、平板、200% 字号、TalkBack、深色对比度和键盘实测；不声称已通过视觉或无障碍验收。
 

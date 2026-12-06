@@ -4,7 +4,7 @@
 
 ## v1.0.2 修复与验证（2026-12-06）
 
-版本 1.0.2 / versionCode 3，仅修改 txt2kv-publish。以下为实际本地结果，远程发布证据将在完成后补充。
+版本 1.0.2 / versionCode 3，仅修改 txt2kv-publish。以下为实际本地与远程发布结果。
 
 根因证据：v1.0.1 AppScreen.kt 第 200–201 行，在同一 LazyColumn 中分别以 SyncConflict.docId 和删除 Document.id 作为未分区键；同一文档同时冲突与删除时重复。队列通常使用 doc: 前缀，但不能代替跨分区命名。现 SyncCenter.kt 使用 operation:、conflict:、deleted: 与 header: 独立命名空间，状态项用 Column 包裹。原 Dialog 的 Surface fillMaxSize 和有界 Column 内 weight 列表未显示纵向无限约束的确定证据；未用 catch 隐藏布局异常。日期使用 java.time（minSdk 26），零时间单独显示；空队列和缺失关联名称已覆盖。
 
@@ -17,6 +17,15 @@
 - 下载曾遭遇截断、429、Robolectric Android 镜像校验失败；重叠构建曾触发 Kotlin 增量缓存冲突，已停止并串行恢复。最终本地运行使用已核对官方 SHA-1 的原版 nativeruntime-dist-compat 1.0.16 测试库与仅本地 init 脚本，传递代理、关闭增量编译；这些本地替代不提交且不改变 CI 配置。重试后 6 项 UI 均实际通过，不把下载失败计为测试通过。
 - 正式 APK 12,528,124 bytes；SHA-256 a69059229a7fe4886aae08c125757b1ba88459935a8fe774b5100b6c925904cc。apksigner 校验通过，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版一致；aapt 包名 app.text2kv，1.0.2 / code 3、min 26 / target 35。远程产物哈希独立记录，不承诺不同环境字节一致。
 - Wrapper / version-tag / Android XML / whitespace / credential pattern 检查与 git diff --check 通过。
+
+远程发布结果：
+
+- 发布提交 [9468639f3adb8326c57d034668deabc1d3220942](https://github.com/liuzifi/txt2kv/commit/9468639f3adb8326c57d034668deabc1d3220942)，父提交 36b74a2；普通快进上传，无 force、无历史改写。tag v1.0.2 由 API 创建后重读确认为该提交，Release 不存在时先创建。
+- [Android CI 47648082715](https://github.com/liuzifi/txt2kv/actions/runs/47648082715)：completed / success，Linux 标准 Android 35 构建含 debug 单元测试（Compose UI 测试在 debug 变体中执行）。
+- [Signed Android release 47648967436](https://github.com/liuzifi/txt2kv/actions/runs/47648967436)：completed / success。逐步骤核对：版本与 tag 门禁、Android 包安装、密钥恢复、Tests, lint, signed release、签名/包名/版本/证书连续性校验、发布资产上传与重新下载哈希校验、签名材料清理全部 success；Gradle 阶段 12:23:31–12:29:25。该流程未上传 release XML/lint 报告，精确 release 测试数量沿用本地报告，不冒充远程独立统计。
+- [Release v1.0.2](https://github.com/liuzifi/txt2kv/releases/tag/v1.0.2)（ID 471168924）非 draft、非 prerelease，作为 latest 发布。API 重读三资产：text2kv-v1.0.2.apk 12,528,124 字节、version.json 1,566 字节、SHA256SUMS 164 字节。
+- 通过 [独立验证工具](../tools/verify_remote_release.py) 从公开 `releases/latest/download` 实际下载全部资产：SHA256SUMS 逐项匹配、manifest 包名/版本/哈希一致、apksigner 通过（APK Signature Scheme v2，单签名者 RSA 3072，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与 v1.0.0/v1.0.1 连续）、aapt 确认 app.text2kv、1.0.2 / code 3、minSdk 26、targetSdk 35、非 debuggable。
+- 远程 APK SHA-256：1442275ece8d45a195137121ae8bebd86579d957cceaf3254015b3a1ed1c1eed。远程与本地构建哈希不同，属不同工具链/签名流程的正常差异，不声明逐字节可复现；证据保存在被忽略的 dist/remote-v1.0.2。
 
 设备边界：本地 SDK 新 adb 在 Windows 7 启动失败；现有 adb devices -l 正常返回空设备列表。无可用设备、无用户崩溃 log，未进行真机安装、升级、触屏、IME、旋转、TalkBack 或 Room 并发集成验收；不能据此声称用户真机闪退已复测消失。Compose JVM 测试只证明覆盖的组合状态与回调。
 

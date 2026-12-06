@@ -2,9 +2,28 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
-## v1.0.1 本地修复验证（2026-12-06）
+## v1.0.1 修复与发布验证（2026-12-06）
 
-本轮仅修改 txt2kv-publish，版本 1.0.1 / code 2；未上传 GitHub、未创建 tag 或远程 Release、未修改生产 Worker。下文 v1.0.0 是历史发布证据，不代表 v1.0.1 已发布。
+本轮仅修改 txt2kv-publish，版本 1.0.1 / code 2，已发布到公开仓库 main，并创建独立 v1.0.1 tag 和 latest Release；未修改生产 Worker。下文 v1.0.0 保留为历史发布证据。
+
+发布提交：[bcf5999872ac595175550e5149a5652e7f0f7ad4](https://github.com/liuzifi/txt2kv/commit/bcf5999872ac595175550e5149a5652e7f0f7ad4)。tag v1.0.1 经重读确认指向该提交；普通快进上传，无 force、无历史改写。v1.0.0 Release（ID 471071216）及其三个资产仍保留。
+
+远程 Linux Ubuntu 22.04 / JDK 17 / 标准 Android 35 SDK：
+
+- [Android CI 47642542002](https://github.com/liuzifi/txt2kv/actions/runs/47642542002)：completed / success。已下载报告资产，debug JUnit XML 合计 53 tests、0 failures/errors/skipped；lint debug 为 0 errors、11 warnings（OldTargetApi 1、GradleDependency 9、DataExtractionRules 1）。本地 lint 为 10 warnings，不能混写为 Linux 结果。
+- [Signed Android release 47642634616](https://github.com/liuzifi/txt2kv/actions/runs/47642634616)：completed / success。下载日志确认 testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease 均执行，BUILD SUCCESSFUL in 4m 15s；签名、版本递增和证书连续性门禁、发布后重新下载校验、签名材料清理均成功。该流程没有上传 release XML/lint 报告，精确 release 测试数量沿用下述本地报告，不冒充已独立统计远程 release XML。
+
+[正式 Release](https://github.com/liuzifi/txt2kv/releases/tag/v1.0.1)（ID 471121621）非 draft、非 prerelease，重新读取 latest API 确认为 v1.0.1。已使用独立工具从公开 latest/download 下载全部三个资产，核对 SHA256SUMS 完整性、版本清单及 GitHub API 三个资产 digest：
+
+| 资产 | 字节 | SHA-256 |
+|---|---:|---|
+| text2kv-v1.0.1.apk | 12511740 | 32e8ed2d40cfd405e73ed49cf6f32ba75b93790ef757cc07c9697b3706eda6a4 |
+| version.json | 1844 | bfb60430d879a5c9a1163729c583cd01e330ce88837ed848f389554ff2827e8a |
+| SHA256SUMS | 164 | 269c2a55c0cb96e69929dda440b841b407afb3d371195e9b3723f701ffe9b156 |
+
+下载 APK 经独立 apksigner 校验：v2 签名、单签名者 RSA 3072，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf；aapt 确认 app.text2kv、1.0.1 / code 2、minSdk 26、targetSdk 35、非 debuggable。与 v1.0.0 同证书，满足同证书兼容覆盖条件；未进行设备安装覆盖。Linux APK 哈希与下述本地构建不同，本记录分别保留，不声称逐字节可复现。证据保存在被忽略的 dist/remote-v1.0.1，包含下载资产、verification.json、CI/release 日志和普通 CI 报告归档。
+
+README latest 入口保留；发布前版本/tag 门禁、53 项独立纯测试、暂存 diff 检查与 143 个历史 Git blob 敏感扫描通过。未提交签名材料或凭据。编辑器抖动、输入法、WorkManager 实际调度、升级安装及多设备行为仍待真机验收，自动测试不能证明这些设备问题已消除。
 
 修复根因与请求行为：
 

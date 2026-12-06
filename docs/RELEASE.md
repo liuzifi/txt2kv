@@ -35,8 +35,10 @@ python tools/local_signing.py build --source backup
 
 本次通过备份直接完成发布构建，证明同账户同机恢复可用；主副本也通过独立恢复和私钥操作检查。此验证不等价于跨机器恢复或设备安装验收。
 
-## 未来远程发布
+## GitHub 正式发布
 
-尚未提供 GitHub owner/repo/branch；本次没有初始化仓库、创建仓库、配置远程 Secrets、上传文件、运行远程工作流或发布 Release。
+发布目标为公开仓库 [liuzifi/txt2kv](https://github.com/liuzifi/txt2kv)，main 分支。原网页工程完整迁移到 legacy-web，保留全部 Git 历史；迁移前后所有旧文件的 Git blob 哈希逐项相同。原 main 基线为 80917b2c1cba9574657894a414115b8bed09b1ed。
 
-现有 [release workflow](../.github/workflows/release.yml) 在 production 环境读取签名 Secrets，解码密钥库，按同一环境变量约定构建；随后校验证书、版本与包名并发布。未来经授权配置时必须使用本次同一正式密钥及证书指纹，安全配置已有 Secret 名称；不得把密钥或密码复制到聊天、日志或 Git。远程 Linux 基础 SDK 构建、远程发布及升级安装仍须实际验证。不要把本地签名目录上传仓库。
+[release workflow](../.github/workflows/release.yml) 在 production 环境读取五项正式签名 Secrets；本次通过 GitHub 公钥 sealed box 在内存加密后配置，逐项重读元数据确认。使用本次同一正式密钥及证书指纹，不生成替代签名。凭据、密钥库、DPAPI 文件均未进入 Git。
+
+流程执行 debug/release 单元测试及 lint、签名构建、证书/版本/包名核验，发布版本化 APK、version.json 和 SHA256SUMS。公开下载后还须运行 [独立验证工具](../tools/verify_remote_release.py)；实际远程结果见 [验证记录](VERIFICATION.md)。真机安装与跨版本升级仍需设备验收。

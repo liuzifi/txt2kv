@@ -1,6 +1,6 @@
 # 正式构建与发布
 
-工程应整体作为独立仓库根目录上传；尚未提供 owner/repo/branch，当前没有远程写入或发布。
+Android 工程位于公开仓库 liuzifi/txt2kv 根目录，默认分支 main；原工程保留于 legacy-web，Git 历史连续。README 顶部固定链接到最新版 Release，应用默认更新源为 liuzifi/txt2kv。
 
 ## 工具链依据
 
@@ -40,4 +40,4 @@ Base64 不是加密。使用 GitHub Secrets 页面或受信任命令安全输入
 
 普通 CI 仅 contents:read；正式发布 job 才获得 contents:write。action 使用完整提交 SHA，升级时需核查来源。生产环境保护规则可由仓库管理员按需要设置。
 
-工作流依赖 GitHub Ubuntu 22.04 托管 runner 的 Android command-line tools，显式安装 API 35 和 Build Tools 35.0.0。并未在本任务远程运行 Actions，也没有生成或发布正式 APK。
+工作流依赖 GitHub Ubuntu 22.04 托管 runner 的 Android command-line tools，显式安装基础 API 35 和 Build Tools 35.0.0，不使用本地 ext15 元数据修正。远程执行与下载验签结果记录于 [VERIFICATION.md](VERIFICATION.md)。

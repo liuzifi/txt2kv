@@ -1,0 +1,73 @@
+# 本地验证记录
+
+验证日期：2026-12-06。范围为本地 Android 工程；未上传仓库、未执行远程工作流、未修改生产服务。
+
+## 实际执行结果
+
+| 检查 | 结果 |
+|---|---|
+| Gradle 工程任务枚举 | 成功 |
+| Kotlin debug 编译（含 Room KSP） | 成功 |
+| debug APK 构建、debug 单元测试、debug lint 联合执行 | 本轮最终 BUILD SUCCESSFUL，1 分 53 秒；55 项任务，18 执行、37 最新 |
+| JUnit | 35 项通过，0 失败、0 错误、0 跳过；格式化 10 项、Markdown 3 项、三方合并 4 项、本轮缺口回归 18 项；另独立纯 Kotlin 脚本 35 项通过 |
+| lint | 0 errors、10 warnings；9 项依赖更新提示、1 项 Android 12 备份规则提示 |
+| APK 签名校验 | Android Build Tools apksigner 校验退出码 0 |
+| APK 元数据 | app.text2kv，versionName 1.0.0，versionCode 1，min SDK 26，target SDK 35，debuggable |
+| 缺签名正式构建 | 前轮实际执行失败，任务图就绪后、任务开始前拒绝执行，符合预期；本轮未重复正式构建 |
+| 工程静态检查 | Wrapper 哈希、版本、Android XML、空白与凭据模式检查通过 |
+
+最终 debug 产物：[app-debug.apk](../app/build/outputs/apk/debug/app-debug.apk)，19,007,936 字节。
+
+SHA-256：84249fb03a2ed69c6b95fc3dd0df6c7e7c738f973e5d425ca17cdacb7fc5746b。
+
+报告：[单元测试](../app/build/reports/tests/testDebugUnitTest/index.html)、[lint](../app/build/reports/lint-results-debug.html)。报告、APK 和本地工具链不提交远程仓库。
+
+## 正式签名与备份验证（2026-12-06）
+
+- 独立 RSA 3072 / SHA256withRSA 正式 JKS，有效期 10000 天；未使用 debug 签名。密码由安全随机源生成，每个 48 字节随机输入，经 Windows DPAPI CurrentUser 加密后保存，无明文密码文件。
+- 项目外目录：txt2kv-signing-private、txt2kv-signing-backup。两目录关闭 ACL 继承，仅当前用户与 SYSTEM；重新检查目录及所有材料文件权限通过。
+- 主副本与备份分别通过 DPAPI 解密、keytool 打开密钥库、使用私钥生成内存 CSR、公开证书导出及指纹比对；两份密钥库字节相同。重复 generate 拒绝覆盖已存在目录，符合预期。
+- 实际使用备份目录材料执行 testDebugUnitTest、testReleaseUnitTest、lintRelease、assembleRelease，BUILD SUCCESSFUL，3 分 33 秒；88 项任务，40 执行、48 最新。debug/release 各 35 项测试，均 0 失败、0 错误、0 跳过。
+- release lint：0 errors、10 warnings。报告：[release 单测](../app/build/reports/tests/testReleaseUnitTest/index.html)、[release lint](../app/build/reports/lint-results-release.html)。
+- apksigner 验证成功，APK Signature Scheme v2；包名 app.text2kv，versionName 1.0.0，versionCode 1，min SDK 26，target SDK 35，非 debuggable。APK 证书与两份密钥的预期指纹一致。
+- 公开证书 SHA-256：bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf。
+- 正式发布产物：[text2kv-v1.0.0.apk](../dist/text2kv-v1.0.0.apk)，12,478,968 字节；SHA-256：028062c0274d6d8e9ab57ef107a6bb51ffc6911205153c12f5c0cd4d7543f282。
+- 附带 [version.json](../dist/version.json) 和 [SHA256SUMS](../dist/SHA256SUMS)；原始产物为 [app-release.apk](../app/build/outputs/apk/release/app-release.apk)。构建产物、DPAPI 文件增加忽略规则。
+- 对构建日志及 Gradle daemon 日志按实际密码进行内存匹配扫描，只输出通过/失败；23 份日志未发现密码明文。没有向对话输出密码或私钥。
+- 没有初始化 Git、创建远程仓库、上传或运行远程发布。现有文件未提供 Git 元数据，因此不能运行 git diff --check；由工程脚本检查源码空白、版本、Wrapper 哈希、XML 与凭据模式。
+
+**恢复范围限制：两份均位于同一机器，不是异地备份。** DPAPI 恢复依赖原 Windows 用户配置及主密钥，尚无跨机器便携密码托管；系统重装、账户配置丢失或机器损坏可能使两份同时不可用。本次实际恢复证明仅覆盖当前用户同机恢复和使用备份构建，不能替代灾难恢复演练。发布操作及后续保管要求见 [RELEASE.md](RELEASE.md)。
+
+## 工具链与 SDK 限制
+
+本机 Windows 7，隔离 JDK 17.0.9、Gradle 8.9、AGP 8.7.3、Kotlin/Compose plugin 2.0.21、KSP 2.0.21-1.0.28、Build Tools 35.0.0。
+
+Gradle Wrapper JAR SHA-256：498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17。
+
+本机下载的 Android 35 平台实际来自 ext15 扩展包。基础平台包多次受网络截断或停滞影响未成功获取；为完成本地编译，将隔离 SDK 的平台元数据调整为基础 API 35，删除不兼容的包 XML 后使用旧式属性发现。编译使用 ext15 的平台类库，因此这次本地成功不能替代标准基础 SDK 的干净构建验证。APK 元数据也包含平台版本名称 15，不能据此认定标准 SDK 产物完全一致。
+
+CI 使用官方 SDK 管理器安装基础 Android 35，不调用本地 SDK 修正工具；远程 Linux 构建仍待首次运行。首次 lint 曾因 TLS 依赖下载失败，重试后成功。
+
+## 本次修复
+
+- 编辑器格式面板缺失闭合括号、图片标题字符串语法。
+- 更新安装器兼容可空签名数组；无有效已安装签名时拒绝升级。
+- 首字母搜索统一改为 API 24 起可用的 ICU 中文拼音 Collator，与参考网页使用相同 23 个汉字边界；Android 8/9 可用，拉丁字母与数字逐字符保留。展示时重新计算标题与摘要索引兼容旧缓存。它是排序近似，不承诺多音字或不同系统 ICU 版本完全相同；单测验证的是 JDK 中文 Collator，Android 8/9 真机排序仍待验收。
+- 搜索结果的标题、摘要、标签与缓存正文命中片段支持词面高亮；首字母查询不做汉字位置映射高亮。
+- Markdown 任务项渲染为禁用的只读复选框，保留勾选状态、嵌套结构与代码字面量；编辑任务状态需切回编辑器。
+- 预览新增原生代码块列表，按 CommonMark 语法树提取围栏、缩进、嵌套代码块，逐段复制完整内容（包括解析器保留的结尾换行）；仅面板预览截断为 2000 字符。WebView 仍禁 JS，无脚本桥。
+- 对照参考网页 3042–3321 行补齐行内包裹：ASCII 光标词选取、外部空白、粗斜体边界、逐行保留引用/列表/任务前缀、全选已包裹取消、颜色替换/取消、含反引号的代码包裹。补齐嵌套行内格式回车续行、代码优先、任务重置与大整数编号递增；成对格式内按参考在整行后追加空格式，普通列表仍在 Android 光标处拆分，引用续行不追加 >。
+- 设置新增当前账户清除入口，展示本地与待同步数量，需完整确认文字且待同步/冲突内容另勾选放弃；同步锁内核对账户和实时待同步状态，事务移除该账户正文、文件夹、队列、冲突、历史、分享与同步状态，断开连接并清认证。其他账户数据保留，公共无认证图片缓存不属于账户隔离数据。
+- 1000dp 起文档列表与正文双栏，左侧 360dp；文档组件按标识隔离，切换入口退出当前文档；正文内的编辑预览分屏继续按可用宽度判断。
+- 新增 18 项纯函数回归，覆盖多行/颜色/续行选区、任务 HTML、准确代码提取、搜索字面范围与首字母边界；修正首轮新增测试的越界终点后重新运行通过。独立纯测试脚本包含新增源码与测试类。
+- 正式签名门禁前移到任务图检查，覆盖完整、限定与缩写 release 任务选择，避免执行大量依赖后才失败。
+
+## 尚未验证与功能边界
+
+没有真机或模拟器验收：Keystore 重启持久化、Room 进程重建、WorkManager 调度、断网恢复、多设备冲突、上传成功后客户端超时、分享与历史接口、系统文件选择器与更新安装仍需授权测试环境验证。当前单元测试不覆盖这些集成行为。
+
+已生成独立正式密钥和正式签名 APK，已实测本机备份恢复及本地证书连续性检查；未执行 GitHub 资产上传、远程发布或更新安装。README 顶部使用仓库相对 latest 链接，首次远程正式发布后才有可下载资产。
+
+界面尚未完成小屏、横屏、平板、200% 字号、TalkBack、深色对比度和键盘实测；不声称已通过视觉或无障碍验收。
+
+本轮新增搜索高亮、只读任务框、原生逐代码块复制、双栏布局均只完成源码、构建与纯函数自动验证；未做触屏、剪贴板、WebView、Android 8/9 ICU、账户清除的 Room/Keystore 集成及旋转切换验收，不能以 JVM 单测替代。账户清除不是安全擦除：不承诺 SQLite 物理页中旧数据不可恢复；中途进程终止的跨 Room/DataStore/Keystore 一致性也仍需设备验证。实现边界及服务端限制见[功能对照](FEATURE_MATRIX.md)。KV 最终一致性不能提供跨实例原子 CAS，客户端冲突保留不能消除全部服务端竞态。

@@ -9,14 +9,27 @@ import kotlinx.coroutines.sync.withLock
 import org.json.*
 import java.util.UUID
 
-class Repository(val db: AppDatabase, val preferences: Preferences, val vault: CredentialVault, private val enqueue: () -> Unit) {
+class Repository(val db: AppDatabase, val preferences: Preferences, val vault: CredentialVault, private val apiFactory: ((Settings) -> Api)? = null, private val enqueue: () -> Unit) {
     val store = db.store()
     private val syncLock = Mutex()
     private val editing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     fun beginEditing(id: String) { editing.add(id) }
     fun endEditing(id: String) { editing.remove(id) }
     suspend fun settings() = preferences.flow.first()
-    suspend fun api(): Api { val s = settings(); check(s.server.isNotBlank()) { "请先配置服务器并登录" }; return Api(s.server, s.account, vault) }
+    suspend fun api(): Api { val s = settings(); check(s.server.isNotBlank()) { "请先配置服务器并登录" }; return apiFactory?.invoke(s) ?: Api(s.server, s.account, vault) }
+    private val draftSessions = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val draftTexts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun openDraft(id: String): String = UUID.randomUUID().toString().also { draftSessions[id] = it; draftTexts.remove(id) }
+    fun offerDraft(id: String, session: String, text: String) { if(draftSessions[id] == session) draftTexts[id] = text }
+    suspend fun persistDraft(id: String, session: String, text: String): Boolean {
+        var accepted = false
+        mutate(id) { current ->
+            if(draftSessions[id] != session || draftTexts[id] != text) current
+            else { accepted = true; if(current.content==text) current else current.copy(content=text,summary=text.replace(Regex("\\s+")," ").take(120)) }
+        }
+        if(accepted) draftTexts.remove(id,text)
+        return accepted
+    }
     suspend fun connect(server: String, token: String, identity: String) = syncLock.withLock {
         val normalized = Api.normalize(server)
         require(identity.isNotBlank()) { "请输入账户缓存名称" }
@@ -81,17 +94,60 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             catch (_: Exception) { failures += d.name }; progress(index+1, docs.size)
         }; return failures
     }
-    suspend fun load(id: String, force: Boolean = false) {
-        val d = store.doc(id) ?: return
-        if(d.loaded && !force) return
+    suspend fun load(id: String, force: Boolean = false) = syncLock.withLock {
+        val d = store.doc(id) ?: return@withLock
+        if(d.loaded && !force) return@withLock
         val remote = api().read(d.remoteKey ?: d.name)
-        db.withTransaction {
-            val current = store.doc(id) ?: return@withTransaction
-            if(current.loaded && editing.contains(id)) return@withTransaction
-            if(current.revision != current.syncedRevision && current.loaded) {
-                if(!SyncPolicy.staleRead(current.acknowledgedAt,current.baseTimestamp,remote.timestamp,System.currentTimeMillis()) && remote.value != current.baseContent && remote.value != current.content) conflict(current, remote, "远端内容已改变")
-            } else if (!SyncPolicy.staleRead(current.acknowledgedAt,current.baseTimestamp,remote.timestamp,System.currentTimeMillis())) store.put(current.copy(content=remote.value, baseContent=remote.value, baseTimestamp=remote.timestamp, loaded=true, verifiedAt=System.currentTimeMillis()))
+        acceptRead(d, remote)
+    }
+    private fun hash(text: String) = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    /** Known old content never becomes authoritative merely because a wall-clock timeout expired. */
+    private suspend fun stale(d: Document, remote: RemoteDoc?): Boolean {
+        if(remote == null) {
+            if(d.acknowledgedAt == 0L) return false
+            val evidence = store.evidence(d.id) ?: RemoteEvidence(d.id)
+            val now = System.currentTimeMillis()
+            if(evidence.missingSince == 0L) { store.put(evidence.copy(missingSince=now)); return true }
+            return now - evidence.missingSince < 86_400_000L
         }
+        val evidence = store.evidence(d.id)
+        if(evidence != null && evidence.missingSince != 0L) store.put(evidence.copy(missingSince=0))
+        if(remote.value == d.baseContent) return remote.timestamp < d.baseTimestamp
+        if(remote.timestamp < d.baseTimestamp) return true
+        return JSONArray(evidence?.versions ?: "[]").objects().any {
+            it.optString("hash") == hash(remote.value) && remote.timestamp <= it.optLong("ts") && remote.timestamp <= d.baseTimestamp
+        }
+    }
+    private suspend fun staleMetadata(id: String, observed: JSONObject): Boolean {
+        val evidence = store.evidence(id) ?: return false
+        val expected = JSONObject(evidence.metadata)
+        return JSONArray(evidence.versions).objects().any { version ->
+            val old = version.optJSONObject("metadata") ?: return@any false
+            listOf("pinned","tags","folderId").any { field ->
+                old.has(field) && expected.has(field) && !equalField(expected,observed,field) && equalField(old,observed,field)
+            }
+        }
+    }
+    private suspend fun observe(d: Document, value: String, timestamp: Long) {
+        val e = store.evidence(d.id) ?: RemoteEvidence(d.id)
+        val versions = JSONArray(e.versions).objects().toMutableList()
+        for((text, ts) in listOf(d.baseContent to d.baseTimestamp, value to timestamp)) {
+            val h = hash(text)
+            if(versions.none { it.optString("hash") == h && it.optLong("ts") == ts }) versions += json("hash" to h,"ts" to ts)
+        }
+        store.put(e.copy(versions=JSONArray(versions).toString(),missingSince=0))
+    }
+    private suspend fun acceptRead(snapshot: Document, remote: RemoteDoc) = db.withTransaction {
+        val current = store.doc(snapshot.id) ?: return@withTransaction
+        if(current.revision != snapshot.revision || current.baseContent != snapshot.baseContent || current.baseTimestamp != snapshot.baseTimestamp || current.deleted || current.conflict || stale(current,remote)) return@withTransaction
+        // Protect input already offered to the writer but not yet committed to Room.
+        if(draftTexts[current.id]?.let { it != current.content } == true) return@withTransaction
+        if(current.loaded && current.content != current.baseContent && current.content != remote.value) {
+            if(remote.value != current.baseContent) conflict(current, remote, "远端内容已改变")
+            return@withTransaction
+        }
+        observe(current,remote.value,remote.timestamp)
+        store.put(current.copy(content=remote.value,summary=remote.value.take(120),baseContent=remote.value,baseTimestamp=remote.timestamp,loaded=true,verifiedAt=System.currentTimeMillis()))
     }
     suspend fun offline(folder: String? = null, progress: (Int, Int) -> Unit) {
         val docs = store.docs(settings().account).filter { !it.deleted && (folder == null || it.folder == folder) }
@@ -100,7 +156,8 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
     private suspend fun conflict(d: Document, r: RemoteDoc?, reason: String) {
         db.withTransaction {
             val latest=store.doc(d.id) ?: return@withTransaction
-            store.put(SyncConflict(d.id,d.account,d.baseContent,latest.content,r?.value ?: "",r?.timestamp ?: 0,reason))
+            if(latest.revision != d.revision) return@withTransaction
+            store.put(SyncConflict(d.id,d.account,d.baseContent,latest.content,r?.value ?: "",r?.timestamp ?: 0,reason,r != null))
             store.put(latest.copy(conflict=true))
         }
     }
@@ -111,7 +168,8 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         if(keepBoth) create(d.name + "-本地副本-" + System.currentTimeMillis(), d.content, d.folder)
         db.withTransaction {
             val current = store.doc(id) ?: return@withTransaction
-            val n = current.copy(content=content, baseContent=c.remote, baseTimestamp=c.remoteTimestamp, remoteKey=if(c.remoteTimestamp == 0L) null else current.remoteKey, conflict=false, deleted=false, loaded=true, revision=current.revision+1,
+            check(current.revision == d.revision && store.conflict(id) == c) { "处理期间文档已改变，请重新核对" }
+            val n = current.copy(content=content, baseContent=c.remote, baseTimestamp=c.remoteTimestamp, remoteKey=if(!c.remoteExists) null else current.remoteKey, conflict=false, deleted=false, loaded=true, revision=current.revision+1,
                 baseMetadata=metadata?.let {json("pinned" to it.optBoolean("pinned"),"tags" to (it.optJSONArray("tags") ?: JSONArray()),"folderId" to it.optString("folderId")).toString()} ?: current.baseMetadata)
             store.put(n); queue(n); store.removeConflict(id)
         }; enqueue()
@@ -125,7 +183,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         // Also gate rapid manual taps after a very short completed run.
         if (manual && now - timing.lastAttempt < 5000) return@withLock
         preferences.timing(s.account, timing.copy(lastAttempt = now))
-        val api = Api(s.server,s.account,vault)
+        val api = apiFactory?.invoke(s) ?: Api(s.server,s.account,vault)
         try {
             val directory = api.list().toMutableList()
             val folderDirectory = api.folders().toMutableList()
@@ -137,7 +195,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
                     if(e is kotlinx.coroutines.CancellationException) throw e
                     db.withTransaction {
                         val latest=store.operations(op.account).find { it.id==op.id }
-                        if(latest!=null) store.put(latest.copy(attempts=latest.attempts+1,error=if(e is ApiException) e.message.orEmpty() else "网络或本地错误；保留队列，下次先核验远端",uncertain=true))
+                        if(latest!=null) store.put(latest.copy(attempts=latest.attempts+1,error=if(e is ApiException) e.message.orEmpty() else "网络或本地错误；保留队列，下次先核验远端"))
                     }
                     throw e
                 }
@@ -179,38 +237,67 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         db.withTransaction { val f=store.folders(s.account).first { it.id==id }; store.put(f.copy(remoteId=remote.getString("id"))); store.put(PendingOperation("folder:$id",s.account,id,"folder",System.currentTimeMillis())) }; enqueue()
     }
     private suspend fun syncDoc(api: Api, op: PendingOperation, list: MutableList<JSONObject>) {
-        val d = store.doc(op.target) ?: run { store.acknowledge(op.id,op.revision); return }
+        var d = store.doc(op.target) ?: run { store.acknowledge(op.id,op.revision); return }
         if (d.revision != op.revision) return // Snapshot and queue must refer to exactly the same revision.
-        if(d.conflict) return
+        if(d.conflict) {
+            val r = api.readOrNull(d.remoteKey ?: d.name)
+            val meta = list.find { it.optString("key") == d.remoteKey }
+            val safe = !d.deleted && d.remoteKey == d.name && d.baseMetadata != "{}" && r != null && r.value == d.content &&
+                meta != null && sameMetadata(JSONObject(d.baseMetadata), metadata(meta)) && sameMetadata(localMetadata(d),metadata(meta)) && !stale(d,r)
+            if(!safe) return
+            db.withTransaction {
+                val latest = store.doc(d.id) ?: return@withTransaction
+                if(latest.revision == d.revision) { store.put(latest.copy(conflict=false)); store.removeConflict(d.id) }
+            }
+            return
+        }
         if(!d.loaded) return
         var key=d.remoteKey ?: d.name
         var remote=api.readOrNull(key)
-        if (d.acknowledgedAt > 0 && System.currentTimeMillis() - d.acknowledgedAt < 120000 &&
-            (remote == null || SyncPolicy.staleRead(d.acknowledgedAt,d.baseTimestamp,remote.timestamp,System.currentTimeMillis()))) {
+        if (stale(d,remote)) {
             throw IllegalStateException("刚写入的远端版本尚未收敛；保留待同步修订，稍后核验")
         }
+        val pendingInput=draftTexts[d.id]
+        if(pendingInput != null && pendingInput != d.content) return
+        val initialMeta = list.find { it.optString("key") == key }?.let(::metadata)
+        val initialBase = if(d.baseMetadata == "{}") localMetadata(d) else JSONObject(d.baseMetadata)
+        if((d.deleted || key != d.name) && remote != null && (remote.value != d.baseContent || initialMeta == null || !sameMetadata(initialBase,initialMeta))) {
+            conflict(d,remote,"删除或重命名前发现远端正文或分类修改；双方副本已保留"); return
+        }
         if(d.deleted) {
-            if(remote!=null && (remote.value!=d.baseContent || remote.timestamp!=d.baseTimestamp)) { conflict(d,remote,"删除前发现远端修改"); return }
             if(remote!=null) api.request("api/delete","POST",json("key" to key))
             list.removeAll { it.optString("key") == key }
-            db.withTransaction { val latest=store.doc(d.id) ?: return@withTransaction; store.put(latest.copy(syncedRevision=d.revision,remoteKey=null)); store.acknowledge(op.id,op.revision) }; return
+            db.withTransaction { val latest=store.doc(d.id) ?: return@withTransaction; if(latest.revision==d.revision) store.put(latest.copy(syncedRevision=d.revision,remoteKey=null)); store.acknowledge(op.id,op.revision) }; return
         }
         if(d.remoteKey!=null && remote==null) {
             val renamed=if(op.uncertain && d.name!=d.remoteKey) api.readOrNull(d.name) else null
             if(renamed!=null && renamed.value==d.baseContent) {
                 key=d.name; remote=renamed
-                db.withTransaction {val latest=store.doc(d.id) ?: return@withTransaction;store.put(latest.copy(remoteKey=key,baseTimestamp=renamed.timestamp,baseContent=renamed.value))}
+                db.withTransaction {val latest=store.doc(d.id) ?: return@withTransaction;if(latest.revision==d.revision) store.put(latest.copy(remoteKey=key,baseTimestamp=renamed.timestamp,baseContent=renamed.value))}
             } else {conflict(d,null,"远端已删除；请选择保留为新文档或恢复副本"); return}
         }
         if(d.remoteKey==null && remote!=null && !(op.uncertain && remote.value==d.content)) { conflict(d,remote,"同名文档已存在"); return }
+        if(remote!=null && d.content == d.baseContent && remote.value != d.content) {
+            val adopted=remote
+            db.withTransaction {
+                val latest=store.doc(d.id) ?: return@withTransaction
+                if(latest.revision==d.revision && draftTexts[d.id]?.let {it != latest.content} != true) {
+                    observe(latest,adopted.value,adopted.timestamp)
+                    store.put(latest.copy(content=adopted.value,summary=adopted.value.take(120),baseContent=adopted.value,baseTimestamp=adopted.timestamp))
+                }
+            }
+            val latest=store.doc(d.id) ?: return
+            if(latest.revision != d.revision || latest.content != adopted.value) return
+            d=latest
+        }
         if(remote!=null && remote.value!=d.baseContent && remote.value!=d.content) {
-            if(editing.contains(d.id)) {conflict(d,remote,"编辑期间远端内容改变；保留双方内容供合并"); return}
             val merged=app.text2kv.editor.ThreeWayMerge.merge(d.baseContent,d.content,remote.value)
             if(merged==null) { conflict(d,remote,"本地和远端同时修改"); return }
             val baseRemote=remote
             db.withTransaction {
                 val latest=store.doc(d.id) ?: return@withTransaction
                 if(latest.revision==d.revision) {
+                    observe(latest,baseRemote.value,baseRemote.timestamp)
                     val next=latest.copy(content=merged,baseContent=baseRemote.value,baseTimestamp=baseRemote.timestamp,revision=latest.revision+1)
                     store.put(HistorySnapshot(docId=d.id,account=d.account,content=d.content,source="自动合并前本地"));store.put(next);queue(next)
                     enqueue()
@@ -223,47 +310,86 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             if(target!=null) {
                 if(op.uncertain && remote==null && target.value==d.baseContent) remote=target
                 else { conflict(d,target,"重命名目标已存在"); return }
-            } else {markUncertain(op);api.request("api/rename","POST",json("oldKey" to key,"newKey" to d.name))}
+            } else {
+                markUncertain(op)
+                try {api.request("api/rename","POST",json("oldKey" to key,"newKey" to d.name))}
+                catch(e: ApiException) {clearUncertain(op);throw e}
+            }
             key=d.name
             val renamed=api.read(key)
+            if(renamed.value != remote?.value) {
+                db.withTransaction {
+                    val latest=store.doc(d.id) ?: return@withTransaction
+                    val moved=latest.copy(remoteKey=key)
+                    store.put(moved)
+                    conflict(moved,renamed,"重命名后远端正文已改变；双方副本已保留")
+                }
+                return
+            }
             remote=renamed
-            db.withTransaction { val latest=store.doc(d.id) ?: return@withTransaction; store.put(latest.copy(remoteKey=key,baseTimestamp=renamed.timestamp,baseContent=renamed.value)) }
+            db.withTransaction { val latest=store.doc(d.id) ?: return@withTransaction; observe(latest,renamed.value,renamed.timestamp); store.put(latest.copy(remoteKey=key,baseTimestamp=renamed.timestamp,baseContent=renamed.value)); clearUncertain(op) }
         }
-        val timestamp = if(remote?.value == d.content) remote.timestamp else api.save(key,d.content,remote?.timestamp ?: 0)
+        val timestamp = if(remote?.value == d.content) remote.timestamp else try {
+            api.save(key,d.content,remote?.timestamp ?: 0)
+        } catch(e: ApiException) {
+            if(e.status != 409) throw e
+            val latestRemote=api.readOrNull(key)
+            if(latestRemote != null && latestRemote.value == d.content && !stale(d,latestRemote)) latestRemote.timestamp
+            else {
+                if(latestRemote != null && latestRemote.value != d.baseContent && !stale(d,latestRemote)) conflict(d,latestRemote,"版本核验后双方正文改变")
+                throw e
+            }
+        }
         // Capture uploaded revision; never acknowledge a later edit made while the request was running.
         db.withTransaction {
             val latest=store.doc(d.id) ?: return@withTransaction
+            observe(latest,d.content,timestamp)
             store.put(latest.copy(remoteKey=key,baseContent=d.content,baseTimestamp=timestamp,acknowledgedAt=System.currentTimeMillis()))
         }
-        val meta=list.find { it.getString("key")==key }
-        val baseline = if (d.baseMetadata == "{}" && d.remoteKey != null) {
-            // v1.0.0 cached documents may not have a metadata baseline yet.
-            json("pinned" to d.pinned, "tags" to JSONArray(d.tags), "folderId" to remoteFolderId(d))
-        } else JSONObject(d.baseMetadata)
-        if(meta==null && System.currentTimeMillis()-d.acknowledgedAt>120000 && d.remoteKey!=null) throw IllegalStateException("目录可见性延迟")
-        if (meta != null && d.baseMetadata != "{}") {
-            val remoteTags=(meta.optJSONArray("tags") ?: JSONArray()).strings().toSet()
-            val baseTags=(baseline.optJSONArray("tags") ?: JSONArray()).strings().toSet()
-            val localTags=JSONArray(d.tags).strings().toSet()
-            val folderConflict=remoteFolderId(d) != baseline.optString("folderId") && meta.optString("folderId") != baseline.optString("folderId") && remoteFolderId(d) != meta.optString("folderId")
-            if ((localTags != baseTags && remoteTags != baseTags && localTags != remoteTags) || folderConflict) {
-                conflict(d,remote,"标签或文件夹同时改变；请核对远端分类后处理正文修订")
+        val baseline = if(d.baseMetadata == "{}" && d.remoteKey != null) localMetadata(d) else JSONObject(d.baseMetadata)
+        val localMeta = localMetadata(d)
+        val observedMeta = list.find { it.optString("key") == key || it.optString("key") == d.remoteKey }?.let(::metadata)
+        if(observedMeta == null && d.remoteKey != null) throw IllegalStateException("目录可见性延迟")
+        val finalMeta = observedMeta ?: json("pinned" to false,"tags" to JSONArray(),"folderId" to "")
+        // Classification endpoints do not advance the body timestamp. Known old field values
+        // remain old after a restart, a newer body write, or a successful intervening list.
+        if(staleMetadata(d.id,finalMeta)) throw IllegalStateException("分类写入已确认，目录尚未收敛；延后核验")
+        for(field in listOf("pinned","tags","folderId")) {
+            val localChanged = !equalField(localMeta,baseline,field)
+            val remoteChanged = !equalField(finalMeta,baseline,field)
+            if(localChanged && remoteChanged && !equalField(localMeta,finalMeta,field)) {
+                conflict(d,RemoteDoc(d.content,timestamp,json()),"标签或文件夹同时改变；双方分类及正文已保留")
                 return
             }
+            if(localChanged && !equalField(localMeta,finalMeta,field)) {
+                if(field == "pinned" && op.uncertain) throw IllegalStateException("置顶结果不确定，请在同步中心核验")
+                if(field == "pinned") markUncertain(op)
+                try {
+                    when(field) {
+                        "pinned" -> api.request("api/pin","POST",json("key" to key))
+                        "tags" -> api.request("api/save-tags","POST",json("key" to key,"tags" to localMeta.getJSONArray(field)))
+                        else -> api.request("api/folder-move","POST",json("docKey" to key,"folderId" to localMeta.getString(field)))
+                    }
+                } catch(e: ApiException) {
+                    if(field == "pinned") clearUncertain(op)
+                    throw e
+                }
+                val previousField=json(field to finalMeta.get(field))
+                finalMeta.put(field,localMeta.get(field))
+                db.withTransaction {
+                    val latest=store.doc(d.id) ?: return@withTransaction
+                    val base=JSONObject(latest.baseMetadata).put(field,finalMeta.get(field))
+                    val e=store.evidence(d.id) ?: RemoteEvidence(d.id)
+                    val versions=JSONArray(e.versions).put(json("metadata" to previousField))
+                    store.put(e.copy(versions=versions.toString(),metadata=JSONObject(e.metadata).put(field,finalMeta.get(field)).toString(),metadataAt=System.currentTimeMillis()))
+                    store.put(latest.copy(baseMetadata=base.toString()))
+                    clearUncertain(op)
+                }
+            }
         }
-        if(d.pinned != baseline.optBoolean("pinned") && (meta?.optBoolean("pinned") ?: false)!=d.pinned) {
-            if(op.uncertain) throw IllegalStateException("置顶结果不确定，请待目录收敛后重试")
-            markUncertain(op)
-            api.request("api/pin","POST",json("key" to key))
-        }
-        if (JSONArray(d.tags).strings().toSet() != (baseline.optJSONArray("tags") ?: JSONArray()).strings().toSet())
-            api.request("api/save-tags","POST",json("key" to key,"tags" to JSONArray(d.tags)))
-        val remoteFolder = remoteFolderId(d)
-        if (remoteFolder != baseline.optString("folderId"))
-            api.request("api/folder-move","POST",json("docKey" to key,"folderId" to remoteFolder))
-        val finalPinned = if(d.pinned != baseline.optBoolean("pinned")) d.pinned else meta?.optBoolean("pinned") ?: d.pinned
-        val finalTags = if(JSONArray(d.tags).strings().toSet() != (baseline.optJSONArray("tags") ?: JSONArray()).strings().toSet()) JSONArray(d.tags) else meta?.optJSONArray("tags") ?: JSONArray(d.tags)
-        val finalFolder = if(remoteFolder != baseline.optString("folderId")) remoteFolder else meta?.optString("folderId") ?: remoteFolder
+        val finalPinned=finalMeta.optBoolean("pinned")
+        val finalTags=finalMeta.optJSONArray("tags") ?: JSONArray()
+        val finalFolder=finalMeta.optString("folderId")
         list.removeAll { it.optString("key") == key || it.optString("key") == d.remoteKey }
         val uploadedMetadata = json("key" to key,"ts" to timestamp,"pinned" to finalPinned,"tags" to finalTags,"folderId" to finalFolder)
         list.add(uploadedMetadata)
@@ -279,13 +405,27 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             if(!SyncPolicy.canAcknowledge(d.revision,latest.revision)) queue(latest)
         }
     }
+    private suspend fun clearUncertain(op: PendingOperation) {
+        store.operations(op.account).find {it.id==op.id}?.let {store.put(it.copy(uncertain=false))}
+    }
+    private fun metadata(item: JSONObject) = json("pinned" to item.optBoolean("pinned"),"tags" to (item.optJSONArray("tags") ?: JSONArray()),"folderId" to item.optString("folderId"))
+    private suspend fun localMetadata(d: Document) = json("pinned" to d.pinned,"tags" to JSONArray(d.tags),"folderId" to remoteFolderId(d))
+    private fun equalField(a: JSONObject,b: JSONObject,key: String): Boolean = when(key) {
+        "tags" -> (a.optJSONArray(key) ?: JSONArray()).strings().toSet() == (b.optJSONArray(key) ?: JSONArray()).strings().toSet()
+        "pinned" -> a.optBoolean(key) == b.optBoolean(key)
+        else -> a.optString(key) == b.optString(key)
+    }
+    private fun sameMetadata(a: JSONObject,b: JSONObject) = listOf("pinned","tags","folderId").all {equalField(a,b,it)}
     private suspend fun remoteFolderId(d: Document): String = if(d.folder.isEmpty()) "" else store.folders(d.account).find {it.id==d.folder}?.remoteId ?: error("文件夹尚未同步")
     private suspend fun pull(api: Api, account: String, list: List<JSONObject>, folderList: List<JSONObject>) {
         val now=System.currentTimeMillis()
         for(r in folderList) {
             val id=r.getString("id"); val existing=store.folders(account).find { it.remoteId==id }
             if(existing==null) store.put(Folder(account=account,name=r.getString("name"),remoteId=id))
-            else if(store.operations(account).none { it.target==existing.id }) store.put(existing.copy(name=r.getString("name")))
+            else db.withTransaction {
+                val latest=store.folders(account).find {it.id==existing.id}
+                if(latest==existing && store.operations(account).none {it.target==existing.id}) store.put(latest.copy(name=r.getString("name")))
+            }
         }
         for(item in list) {
             val key=item.getString("key"); val ts=item.optLong("ts"); val local=store.docs(account).find { it.remoteKey==key || (it.remoteKey==null && it.name==key) }
@@ -294,22 +434,25 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
                 store.put(Document(account=account,name=key,remoteKey=key,loaded=false,revision=0,syncedRevision=0,baseTimestamp=ts,pinned=item.optBoolean("pinned"),folder=folder,tags=(item.optJSONArray("tags") ?: JSONArray()).toString(),baseMetadata=json("pinned" to item.optBoolean("pinned"),"tags" to (item.optJSONArray("tags") ?: JSONArray()),"folderId" to item.optString("folderId")).toString(),summary=item.optString("summary"),initials=initials(key),updatedAt=ts))
             } else {
                 if(local.deleted || local.conflict || local.revision!=local.syncedRevision) continue
-                if(now-local.acknowledgedAt<120000) continue
+                if(staleMetadata(local.id,metadata(item))) continue
                 val metadata = json("pinned" to item.optBoolean("pinned"), "tags" to (item.optJSONArray("tags") ?: JSONArray()), "folderId" to item.optString("folderId")).toString()
                 var next=local.copy(pinned=item.optBoolean("pinned"),folder=folder,tags=(item.optJSONArray("tags") ?: JSONArray()).toString(),summary=item.optString("summary"),baseMetadata=metadata)
-                if(local.loaded && !editing.contains(local.id) && (ts!=local.baseTimestamp || now-local.verifiedAt>86400000)) {
-                    val r=api.read(key)
-                    next=next.copy(content=r.value,baseContent=r.value,baseTimestamp=r.timestamp,verifiedAt=now,updatedAt=r.timestamp)
-                } else if(!local.loaded) next=next.copy(baseTimestamp=ts)
+                val r=if(local.loaded && (ts!=local.baseTimestamp || now-local.verifiedAt>86400000)) api.read(key) else null
                 db.withTransaction {
-                    val current=store.doc(local.id)
-                    if(current?.revision==local.revision && (!editing.contains(local.id) || next.content==current.content)) store.put(next)
+                    val current=store.doc(local.id) ?: return@withTransaction
+                    if(current.revision != local.revision || current.baseContent != local.baseContent || current.baseTimestamp != local.baseTimestamp || draftTexts[local.id]?.let {it != current.content} == true) return@withTransaction
+                    if(r != null) {
+                        if(stale(current,r)) return@withTransaction
+                        observe(current,r.value,r.timestamp)
+                        next=next.copy(content=r.value,baseContent=r.value,baseTimestamp=r.timestamp,verifiedAt=now,updatedAt=r.timestamp)
+                    } else if(!local.loaded) next=next.copy(baseTimestamp=ts)
+                    store.put(next)
                 }
             }
         }
         // Absence is considered only after a complete list and a separate 404; never silently discard content.
         for(d in store.docs(account).filter { it.remoteKey!=null && !it.deleted && !it.conflict && now-it.acknowledgedAt>120000 }) {
-            if(list.none { it.getString("key")==d.remoteKey } && api.readOrNull(d.remoteKey!!) == null) conflict(d,null,"远端文档缺失，本地副本已保留")
+            if(list.none { it.getString("key")==d.remoteKey } && api.readOrNull(d.remoteKey!!) == null && !stale(d,null)) conflict(d,null,"远端文档缺失，本地副本已保留")
         }
     }
     suspend fun refreshShares() {
@@ -335,7 +478,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         db.withTransaction {
             val pending=store.operations(account).isNotEmpty() || store.docs(account).any {it.conflict || it.revision!=it.syncedRevision}
             check(!pending || discardPending) {"仍有待同步内容或冲突，请明确确认放弃"}
-            store.clearOperations(account);store.clearConflicts(account);store.clearHistory(account);store.clearShares(account);store.clearFolders(account);store.clearDocuments(account);store.clearRun(account)
+            store.clearEvidence(account);store.clearOperations(account);store.clearConflicts(account);store.clearHistory(account);store.clearShares(account);store.clearFolders(account);store.clearDocuments(account);store.clearRun(account)
         }
         preferences.disconnect(account)
         vault.clear(account)

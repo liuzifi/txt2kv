@@ -2,6 +2,32 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
+## v1.0.3 修复与验证（2026-12-06）
+
+版本 1.0.3 / versionCode 4，仅修改 txt2kv-publish。发布前远程 main 经 GitHub MCP 重读为 e5b8e95af00be695ebc70bce19cc938eae6eea70，v1.0.3 tag 不存在；既有公开仓库和 production 环境存在。本节逐步补充本版本实际结果，以下历史版本结果不代表本版本已完成。
+
+根因与修复：
+
+- 旧草稿 snapshot 与 pull 竞态：writer session 隔离、真实正文 dirty、offer/close 互斥；先登记未落盘输入保护，再事务核对会话和最新值，关闭排空最终输入。干净编辑器接收远端正文，无真实输入不写回旧快照。
+- local == base 的仅分类改动采纳 remote 正文；正文相等、timestamp 不同时刷新 baseline。成功上传先记录 snapshot 正文 ack，metadata 失败重试不重复正文或已成功置顶；后续 revision 保留待同步。
+- 409 重读目标，仅可证明等正文时收敛，不假成功；remoteExists 独立于 timestamp 0。旧 conflict 只在正文、远端身份和分类均可证明安全相等时逐条消解，不全局清冲突。
+- 持久 KV 哈希/已见版本和分类旧值证据，已知旧读不在两分钟后回滚；重启、后续正文版本和一次收敛目录读不丢弃分类旧值证据。Room schema 1→2 增加 RemoteEvidence 和 remoteExists，保留时间戳为 0 的真实冲突。
+- rename/delete 核对正文和独立分类差量基线，rename 后目标改变保留双方冲突。KV 无原子 CAS，检查到写入之间仍有竞态。分类无独立版本，主动改回已知旧值和旧读不可分，保守延后；不宣称强一致。
+- 低干扰状态图标保留 48dp 可访问操作，本地失败明确显示。列表共享有界 nestedScroll offset；真实上/下滑、顶部、焦点/IME、query、精确列表位置回归，无动画。新查询按各页面筛选规则回顶部，单纯折叠/展开不重置查询和列表。
+
+本地最终结果：
+
+- 使用 tools/local_signing.py build --source backup 实际执行 testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease、assembleDebug、assembleRelease，BUILD SUCCESSFUL in 4m；120 actionable tasks，62 executed、58 up-to-date。全部 Gradle 串行；未重装依赖。
+- JUnit XML 实际统计：debug 109、release 61，均 0 failures / errors / skipped。debug 为 61 原纯测试、6 原 UI、35 RepositorySyncTest（fake API + 实际 Room + 迁移/草稿）、7 CollapsingSearch UI；上轮定向 95/完整 102 已被此完整轮次取代。
+- 两变体 lint 均 0 errors / 10 warnings：9 GradleDependency、1 DataExtractionRules。既有 Icons.Label、GET_SIGNATURES 编译弃用提示仍在，不属于构建错误。
+- 使用现成隔离工具链和 Robolectric init（原版运行库、代理传递），本地关闭 Kotlin 增量编译；这些本地设置不提交、不改 Linux CI。两份正式签名 DPAPI 恢复、密钥库打开、私钥 CSR、证书一致性与受限 ACL 通过，并实际从备份构建。
+- 本地正式 APK 12,560,888 bytes；SHA-256 0792e299bf2fe0ef4e4aac1e98639a158f2601e2c43e42d4b584134263a052ec。apksigner 与 aapt 门禁通过：app.text2kv，1.0.3 / code 4，非 debuggable；证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版一致。
+- Wrapper / version-tag / Android XML / whitespace / credential pattern 和 git diff --check 通过；提交前历史 160 个 Git blob 敏感扫描通过。公开下载验证工具改为优先使用当前项目已有 SDK，保留旧兄弟目录兼容，不下载工具链。
+
+远程 CI 与公开下载结果待本版本发布后独立记录，不沿用本地数量作为远程报告统计。
+
+设备边界：没有用户真机日志、可用设备或模拟器验收。实际 Room/fake API 的 JVM 集成回归不是生产端到端或设备证明，不能宣称用户问题已真机消除；安装升级、实际输入法、TalkBack、旋转、WorkManager 调度仍待设备验证。
+
 ## v1.0.2 修复与验证（2026-12-06）
 
 版本 1.0.2 / versionCode 3，仅修改 txt2kv-publish。以下为实际本地与远程发布结果。

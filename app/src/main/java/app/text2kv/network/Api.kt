@@ -16,7 +16,7 @@ fun json(vararg pairs: Pair<String, Any?>) = JSONObject().apply { pairs.forEach 
 fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
 data class RemoteDoc(val value: String, val timestamp: Long, val metadata: JSONObject)
-class Api(val server: String, private val account: String, private val vault: CredentialVault) {
+open class Api(val server: String, private val account: String, private val vault: CredentialVault) {
     val origin = normalize(server).toHttpUrl()
     private val jar = object : CookieJar {
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
@@ -42,7 +42,7 @@ class Api(val server: String, private val account: String, private val vault: Cr
         request("api/list")
     }
     suspend fun logout() { try { request("logout", "POST", json()) } finally { vault.clear(account) } }
-    suspend fun request(path: String, method: String = "GET", body: JSONObject? = null, version: Long? = null): Any = withContext(Dispatchers.IO) {
+    open suspend fun request(path: String, method: String = "GET", body: JSONObject? = null, version: Long? = null): Any = withContext(Dispatchers.IO) {
         val url = origin.resolve(path) ?: error("无效接口路径")
         require(sameOrigin(url))
         val builder = Request.Builder().url(url).header("Accept", "application/json")
@@ -61,20 +61,20 @@ class Api(val server: String, private val account: String, private val vault: Cr
             if (parsed is JSONObject && parsed.has("data")) parsed.get("data") else parsed
         }
     }
-    suspend fun list(): List<JSONObject> {
+    open suspend fun list(): List<JSONObject> {
         val response = request("api/list") as? JSONObject ?: throw IOException("目录响应格式不正确")
         val items = response.optJSONArray("items") ?: throw IOException("目录不完整，停止同步")
         if (response.optBoolean("hasMore", false) || response.optString("cursor").isNotEmpty()) throw IOException("服务器返回不完整目录")
         return items.objects()
     }
-    suspend fun read(key: String): RemoteDoc {
+    open suspend fun read(key: String): RemoteDoc {
         val data = request("xapi/docs/" + segment(key)) as JSONObject
         val meta = data.optJSONObject("metadata") ?: json()
         return RemoteDoc(data.getString("value"), meta.optLong("timestamp"), meta)
     }
     suspend fun readOrNull(key: String): RemoteDoc? = try { read(key) } catch (e: ApiException) { if(e.status == 404) null else throw e }
-    suspend fun save(key: String, value: String, timestamp: Long): Long = (request("xapi/docs/" + segment(key), "PUT", json("value" to value), timestamp) as JSONObject).getLong("timestamp")
-    suspend fun folders() = (request("api/folders") as JSONArray).objects()
+    open suspend fun save(key: String, value: String, timestamp: Long): Long = (request("xapi/docs/" + segment(key), "PUT", json("value" to value), timestamp) as JSONObject).getLong("timestamp")
+    open suspend fun folders() = (request("api/folders") as JSONArray).objects()
     fun query(path: String, name: String, value: String): String = origin.resolve(path)!!.newBuilder().addQueryParameter(name,value).build().toString().removePrefix(origin.toString())
     fun shareUrl(key: String, ext: String) = origin.newBuilder().addPathSegment("s").addPathSegment(key + if(ext.isBlank()) "" else ".$ext").build().toString()
     fun rawUrl(key: String, ext: String) = origin.newBuilder().addPathSegment(key + if(ext.isBlank()) "" else ".$ext").build().toString()

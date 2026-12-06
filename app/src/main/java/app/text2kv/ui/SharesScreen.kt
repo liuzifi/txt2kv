@@ -3,6 +3,7 @@ package app.text2kv.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,18 +19,25 @@ fun SharesScreen(repo: Repository,settings: Settings,onError: (String)->Unit,onQ
     val scope=rememberCoroutineScope(); var page by rememberSaveable(settings.account) {mutableIntStateOf(0)}; var revoke by remember {mutableStateOf<ShareCache?>(null)}
     var query by rememberSaveable(settings.account) {mutableStateOf("")}
     var busy by remember {mutableStateOf(false)}
-    val filtered=remember(shares,query,settings.server,settings.extension) {shares.filter { share ->
+    val listState=rememberLazyListState()
+    val searchState=rememberCollapsingSearchState(listState)
+    val filter=query.trim().lowercase(java.util.Locale.ROOT)
+    var previousFilter by remember(settings.account) {mutableStateOf(filter)}
+    LaunchedEffect(filter) {
+        if(filter!=previousFilter) {page=0;listState.scrollToItem(0);searchState.expand();previousFilter=filter}
+    }
+    val filtered=remember(shares,filter,settings.server,settings.extension) {shares.filter { share ->
         val url=settings.server+"s/"+share.id+"."+settings.extension
         listOf(share.docKey,share.id,url).any {it.contains(query.trim(),ignoreCase=true)}
     }}
     val count=settings.pageSize.coerceIn(10,200); val pages=((filtered.size+count-1)/count).coerceAtLeast(1)
     LaunchedEffect(pages) {page=page.coerceAtMost(pages-1)}
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp).collapsingSearchScroll(searchState)) {
         Text("分享管理",style=MaterialTheme.typography.titleLarge)
         Text("缓存链接的有效性需在线核实；服务端全局分享目录可能不完整。",style=MaterialTheme.typography.labelMedium)
-        OutlinedTextField(query,{query=it;page=0},label={Text("本地搜索名称、链接或分享 key")},singleLine=true,modifier=Modifier.fillMaxWidth())
+        CollapsingSearch(query,{query=it},"本地搜索名称、链接或分享 key",searchState)
         TextButton({if(!busy) {busy=true;scope.launch {try {repo.refreshShares()} catch(e:kotlinx.coroutines.CancellationException) {throw e} catch(e:Exception) {onError(e.message ?: "刷新失败，保留缓存")} finally {busy=false}}}},enabled=!busy) {Text(if(busy) "刷新中…" else "在线刷新")}
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.weight(1f),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(filtered.isEmpty()) item {Text("没有匹配分享；搜索只使用本地缓存。")}
             items(filtered.drop(page*count).take(count),key={it.id}) { share ->
                 val url=settings.server+"s/"+share.id+"."+settings.extension

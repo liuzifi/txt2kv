@@ -7,7 +7,8 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL = ROOT.parent / 'txt2kv'
+# Prefer this checkout's existing SDK; retain the historical sibling fallback.
+LOCAL = ROOT if (ROOT / '.local-tools/android-sdk').is_dir() else ROOT.parent / 'txt2kv'
 VERSION = dict(line.split('=', 1) for line in (ROOT / 'version.properties').read_text().splitlines() if '=' in line)
 BASE = 'https://github.com/liuzifi/txt2kv/releases/latest/download/'
 CERT = 'bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf'

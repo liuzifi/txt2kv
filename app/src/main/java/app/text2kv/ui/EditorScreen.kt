@@ -47,6 +47,8 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
     var mode by rememberSaveable(doc.id) { mutableStateOf(settings.layout) }
     var lastPersisted by remember(doc.id) { mutableStateOf(doc.content) }
     var status by remember(doc.id) { mutableStateOf("本地已保存") }
+    var dirty by remember(doc.id) { mutableStateOf(false) }
+    var localFailure by remember(doc.id) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }; var tools by remember { mutableStateOf(false) }; var find by rememberSaveable { mutableStateOf(false) }
     var renameOpen by remember(doc.id) { mutableStateOf(false) }
     if(renameOpen) RenameDocumentDialog(doc.name,onDismiss={renameOpen=false},onRename={name->repo.mutate(doc.id) {it.copy(name=name)}})
@@ -57,20 +59,22 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
     val scroll=rememberScrollState()
     // Writer lifetime survives composition disposal; completion is reported only after Room commits.
     val currentError by rememberUpdatedState(onError)
-    val writer=remember(repo,doc.id) { DraftWriter(repo,doc.id,{currentError(it)}) { saved -> lastPersisted=saved; if(value.text==saved) status="本地已保存" } }
-    fun save() { if(value.text!=lastPersisted) { writer.offer(value.text); status="正在写入本地" } }
+    val writer=remember(repo,doc.id) { DraftWriter(repo,doc.id,{localFailure=true;status=it;currentError(it)}) { saved ->
+        if(value.text==saved) {lastPersisted=saved;dirty=false;localFailure=false;status="本地已保存"}
+    } }
+    fun save() { if(dirty) { writer.offer(value.text); status="正在写入本地" } }
     fun update(next: TextFieldValue,history: Boolean=true) {
         if(history && next.text!=value.text && value.composition==null) { undo.add(value); if(undo.size>100) undo.removeAt(0); redo.clear() }
         val textChanged=SyncPolicy.shouldPersist(value.text,next.text)
         value=next
-        if(textChanged) { status="本地草稿保存中"; writer.offer(next.text) }
+        if(textChanged) { dirty=true;status="本地草稿保存中"; writer.offer(next.text) }
     }
     fun apply(edit: Edit) { if(value.composition==null) update(TextFieldValue(edit.text,TextRange(edit.start,edit.end))) }
     fun command(name: String) { apply(Formatting.command(value.text,value.selection.min,value.selection.max,name)) }
     fun undoAction() { if(undo.isNotEmpty()) { redo.add(value); val previous=undo.removeAt(undo.lastIndex); update(previous,false) } }
     fun redoAction() { if(redo.isNotEmpty()) { undo.add(value); update(redo.removeAt(redo.lastIndex),false) } }
     fun back() { save(); onBack() }
-    LaunchedEffect(doc.content,doc.loaded) { if(doc.loaded && doc.revision==doc.syncedRevision && value.composition==null && value.text==lastPersisted && value.text!=doc.content && !writer.pending) {
+    LaunchedEffect(doc.content,doc.loaded,dirty) { if(doc.loaded && value.composition==null && !dirty && value.text!=doc.content && !writer.pending) {
         value=value.copy(text=doc.content,selection=TextRange(value.selection.start.coerceIn(0,doc.content.length),value.selection.end.coerceIn(0,doc.content.length)),composition=null)
         lastPersisted=doc.content
     } }
@@ -100,7 +104,11 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
         },
             navigationIcon={IconButton({back()}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}},
             actions={
-                IconButton(onSync) {Icon(Icons.Default.Sync,"同步中心")}
+                IconButton(onSync,Modifier.size(48.dp)) {Icon(
+                    if(localFailure || doc.conflict) Icons.Default.WarningAmber else if(dirty) Icons.Default.Save else if(doc.revision!=doc.syncedRevision) Icons.Default.CloudUpload else Icons.Default.CloudDone,
+                    "$status；"+(if(doc.conflict) "有同步冲突" else if(doc.revision!=doc.syncedRevision) "待远端同步" else "远端已同步")+"；打开同步中心",
+                    tint=if(localFailure || doc.conflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier=Modifier.size(20.dp))}
                 IconButton({mode=if(mode=="preview") "edit" else "preview"}) {Icon(if(mode=="preview") Icons.Default.Edit else Icons.Default.Visibility,"切换编辑与预览")}
                 Box {IconButton({tools=true}) {Icon(Icons.Default.MoreVert,"更多操作")}
                     DropdownMenu(tools,{tools=false}) {
@@ -112,9 +120,7 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
                     }
                 }
             })
-        Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick=onSync).padding(horizontal=16.dp),contentAlignment=androidx.compose.ui.Alignment.CenterStart) {
-            Text(if(doc.conflict) "有同步冲突 · 点击处理" else "$status · "+if(doc.revision==doc.syncedRevision) "远端已同步" else "待远端同步",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall)
-        }
+        if(localFailure) Text("本地草稿写入失败，请保留内容并点击保存重试",Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelSmall)
         if(find) FindBar(value,onChange={update(it)},onClose={find=false},onError=onError)
         if(!doc.loaded) { Text("正文尚未缓存，联网加载成功后可编辑。",Modifier.padding(16.dp)); TextButton({scope.launch {try {repo.load(doc.id)} catch(e:Exception) {onError(e.message ?: "加载失败")}}}) {Text("加载正文")}; return@Column }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -184,26 +190,30 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
         } catch (_: Exception) { onError("输入格式不正确") }
     }) {Text("插入/跳转")}},dismissButton={TextButton({dialog=""}) {Text("取消")}})
 }
-private class DraftWriter(repo: Repository,id: String,onError: (String)->Unit,onSaved: (String)->Unit) {
+internal class DraftWriter(private val repo: Repository,private val id: String,onError: (String)->Unit,onSaved: (String)->Unit) {
+    private val session=repo.openDraft(id)
     private val channel=Channel<String>(Channel.CONFLATED)
     private val job=SupervisorJob()
     @Volatile var pending=false
         private set
-    private var latest=""
+    @Volatile private var latest=""
     init { CoroutineScope(job+Dispatchers.IO).launch {
         try {
             for(content in channel) try {
-                val d=repo.store.doc(id)
-                if(d!=null && d.loaded) {
-                    if(d.content!=content) repo.edit(id,content)
-                    withContext(Dispatchers.Main) {pending=latest!=content; onSaved(content)}
+                if(repo.persistDraft(id,session,content)) {
+                    withContext(Dispatchers.Main) {if(latest==content) {pending=false;onSaved(content)}}
                 }
             } catch(e:CancellationException) {throw e} catch(_:Exception) {withContext(Dispatchers.Main) {onError("本地草稿写入失败，请保留编辑器内容并重试")}}
         } finally {job.complete()}
     } }
-    fun offer(value: String) {latest=value;pending=true;channel.trySend(value)}
+    private var closed=false
+    @Synchronized fun offer(value: String) {
+        if(closed) return
+        latest=value;pending=true;repo.offerDraft(id,session,value);channel.trySend(value)
+    }
     /** Closing drains the final conflated value before completing the owned job. */
-    fun close() {channel.close()}
+    @Synchronized fun close() {closed=true;channel.close()}
+    internal suspend fun awaitClosed() {job.join()}
 }
 @SuppressLint("SetJavaScriptEnabled")
 @Composable

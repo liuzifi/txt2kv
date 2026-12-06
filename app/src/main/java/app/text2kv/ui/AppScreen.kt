@@ -8,6 +8,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -47,6 +49,14 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     val timing by repo.preferences.syncTiming.collectAsStateWithLifecycle(SyncTiming())
     var tab by rememberSaveable { mutableIntStateOf(0) }; var selected by rememberSaveable(settings.account) { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }; var folderFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val documentListState=rememberLazyListState()
+    val searchState=rememberCollapsingSearchState(documentListState)
+    val documentFilter=query.trim().lowercase(java.util.Locale.ROOT).split(Regex("\\s+")).filter {it.isNotBlank()}.toSet()
+    var previousDocumentFilter by remember {mutableStateOf(documentFilter to folderFilter)}
+    LaunchedEffect(documentFilter,folderFilter) {
+        val filter=documentFilter to folderFilter
+        if(filter!=previousDocumentFilter) {documentListState.scrollToItem(0);searchState.expand();previousDocumentFilter=filter}
+    }
     var menuDoc by remember { mutableStateOf<Document?>(null) }; var dialog by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }; var input2 by remember { mutableStateOf("") }
     var targetFolder by remember { mutableStateOf<Folder?>(null) }; var targetTag by remember { mutableStateOf("") }
@@ -56,7 +66,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     fun notify(value: String) { task { snack.showSnackbar(value) } }
     fun shareText(value: String) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain"; putExtra(Intent.EXTRA_TEXT,value) },"分享")) }
     Scaffold(snackbarHost={ SnackbarHost(snack) },topBar={
-        if(selected==null) TopAppBar(title={ Text("TEXT2KV") },actions={ IconButton(onClick={ syncOpen=true }) { Icon(Icons.Default.Sync,"同步中心：${operations.size} 项待处理") } })
+        if(selected==null) TopAppBar(title={ Text("TEXT2KV") },actions={ IconButton(onClick={ syncOpen=true }) { Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else Icons.Default.Sync,"同步中心：${operations.size} 项待处理，${conflicts.size} 个冲突",tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) } })
     },bottomBar={ if(selected==null || wide) NavigationBar {
         listOf("文档" to Icons.Default.Description,"分类" to Icons.Default.Folder,"分享" to Icons.Default.Share,"设置" to Icons.Default.Settings).forEachIndexed { i,(name,icon) -> NavigationBarItem(selected=tab==i,onClick={selected=null;tab=i},icon={Icon(icon,name)},label={Text(name)}) }
     } },floatingActionButton={ if(selected==null && tab==0) FloatingActionButton(onClick={ if(settings.naming=="auto") task { selected=repo.create("文档-"+java.util.UUID.randomUUID().toString().take(8),folder=folderFilter?.takeUnless { it=="none" } ?: "") } else prompt("新建文档") }) { Icon(Icons.Default.Add,"新建文档") } }) { padding ->
@@ -66,18 +76,22 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                 if(doc!=null) key(doc.id) {EditorScreen(repo,doc,settings,dark,onBack={selected=null},onMore={menuDoc=doc},onError={notify(it)},onSync={syncOpen=true})} else Text("正在加载文档…")
             } else when(tab) {
                 0 -> Row(Modifier.fillMaxSize()) {
-                    Column(if(wide) Modifier.width(360.dp).fillMaxHeight() else Modifier.fillMaxSize()) {
-                    OutlinedTextField(query,{query=it},label={Text("搜索标题、正文、拼音首字母；tag:标签")},singleLine=true,modifier=Modifier.fillMaxWidth().padding(horizontal=16.dp))
+                    Column((if(wide) Modifier.width(360.dp).fillMaxHeight() else Modifier.fillMaxSize()).collapsingSearchScroll(searchState)) {
+                    CollapsingSearch(query,{query=it},"搜索标题、正文、拼音首字母；tag:标签",searchState,Modifier.padding(horizontal=16.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
                         FilterChip(folderFilter==null,{folderFilter=null},label={Text("全部")})
                         Spacer(Modifier.width(8.dp)); FilterChip(folderFilter=="none",{folderFilter="none"},label={Text("未分组")})
                         folders.filter { !it.deleted }.forEach { f -> Spacer(Modifier.width(8.dp)); FilterChip(folderFilter==f.id,{folderFilter=f.id},label={Text(f.name)}) }
                     }
                     if(query.isBlank() && settings.recent.isNotBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) { settings.recent.split('\n').filter { it.isNotBlank() }.forEach { recent -> TextButton({query=recent}) {Text(recent)} }; TextButton({task { repo.preferences.save(settings.copy(recent="")) }}) {Text("清空最近搜索")} }
-                    Text(run?.status ?: "离线草稿可用；在设置连接服务器",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelMedium)
                     val visible=docs.filter { d -> !d.deleted && (folderFilter==null || if(folderFilter=="none") d.folder.isEmpty() else d.folder==folderFilter) && matches(d,query) }
-                    Text("${visible.size} 篇 · ${operations.size} 项待同步 · ${conflicts.size} 个冲突",Modifier.padding(16.dp),style=MaterialTheme.typography.labelMedium)
-                    LazyColumn(contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=88.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text("${visible.size} 篇",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        IconButton({syncOpen=true}) {Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else if(operations.isNotEmpty()) Icons.Default.CloudUpload else Icons.Default.CloudDone,
+                            "打开同步中心：${operations.size} 项待同步，${conflicts.size} 个冲突。"+(run?.status ?: "离线草稿可用；在设置连接服务器"),
+                            tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
+                    }
+                    LazyColumn(Modifier.weight(1f),state=documentListState,contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=88.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(visible.isEmpty()) item { Text("没有匹配文档。可离线新建，连接后同步。",Modifier.padding(24.dp)) }
                         items(visible,key={it.id}) { d -> Card(Modifier.fillMaxWidth().combinedClickable(onClick={selected=d.id; if(query.isNotBlank()) task { repo.preferences.save(settings.copy(recent=(listOf(query)+settings.recent.split('\n')).filter { it.isNotBlank() }.distinct().take(10).joinToString("\n"))) }; task {repo.load(d.id)}},onLongClick={menuDoc=d})) {
                             Row(Modifier.padding(12.dp)) { Column(Modifier.weight(1f)) {
@@ -88,8 +102,13 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                                     val excerpt=SearchText.excerpt(d.content,query)
                                     if(excerpt.isNotEmpty()) Text(searchHighlight(excerpt,query),maxLines=3,style=MaterialTheme.typography.bodySmall)
                                 }
-                                Text(if(d.conflict) "需要处理冲突" else if(!d.loaded) "仅目录，正文未缓存" else if(d.revision==d.syncedRevision) "已同步 · "+date(d.updatedAt) else "本地已保存 · 待同步",style=MaterialTheme.typography.labelSmall)
-                            }; IconButton({menuDoc=d}) {Icon(Icons.Default.MoreVert,"${d.name} 的操作")} }
+                            }
+                                IconButton({syncOpen=true}) {Icon(
+                                    if(d.conflict || conflicts.any {it.docId==d.id}) Icons.Default.WarningAmber else if(!d.loaded) Icons.Default.CloudDownload else if(d.revision==d.syncedRevision) Icons.Default.CloudDone else Icons.Default.CloudUpload,
+                                    "${d.name}："+(if(d.conflict || conflicts.any {it.docId==d.id}) "需要处理冲突" else if(!d.loaded) "仅目录，正文未缓存" else if(d.revision==d.syncedRevision) "已同步 · "+date(d.updatedAt) else "本地已保存 · 待同步")+"；打开同步中心",
+                                    tint=if(d.conflict || conflicts.any {it.docId==d.id}) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier=Modifier.size(18.dp))}
+                                IconButton({menuDoc=d}) {Icon(Icons.Default.MoreVert,"${d.name} 的操作")} }
                         } }
                     }
                     }

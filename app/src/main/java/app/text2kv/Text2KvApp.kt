@@ -16,7 +16,7 @@ class Text2KvApp : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     override fun onCreate() {
         super.onCreate()
-        val database = Room.databaseBuilder(this, AppDatabase::class.java, "text2kv.db").build()
+        val database = Room.databaseBuilder(this, AppDatabase::class.java, "text2kv.db").addMigrations(AppDatabase.MIGRATION_1_2).build()
         repository = Repository(database, Preferences(this), CredentialVault(this)) { /* Local saves never enqueue network work. */ }
         scope.launch {
             repository.preferences.flow.map { Triple(it.account, it.syncMinutes, it.wifiOnly) to it.server }

@@ -1,5 +1,9 @@
 # 正式签名与本地发布
 
+## v1.0.3 / versionCode 4
+
+本次继续使用既有正式证书，发布目标为 liuzifi/txt2kv 的 main、v1.0.3 tag 和 latest Release。起点 main 为 e5b8e95af00be695ebc70bce19cc938eae6eea70，普通快进提交，不 force 或改写历史；不修改生产 Worker。先完成本地完整测试、两变体 lint 与正式签名，再核对普通/正式 CI，实际公开下载全部资产验签。结果与哈希分别记录于 [VERIFICATION.md](VERIFICATION.md)，不混用本地与远程产物。
+
 ## 当前签名
 
 应用：app.text2kv；独立正式签名，RSA 3072 / SHA256withRSA，JKS，有效期 10000 天。未复用 Android debug 签名。
@@ -21,7 +25,7 @@ python tools/local_signing.py verify
 python tools/local_signing.py build --source backup
 ```
 
-`verify` 分别恢复两份 DPAPI 凭据、打开密钥库、用私钥生成内存 CSR、导出公开证书并比较指纹与密钥库字节，同时检查并限制目录 ACL。CSR 与密码不写盘、不打印。`build --source backup` 使用备份解密出的凭据，通过现有四项环境变量输入约定运行 debug/release 单元测试、release lint 与正式 APK 构建，随后校验签名、证书连续性、包名、版本及非 debuggable 标志，并生成本地发布资产和校验清单。
+`verify` 分别恢复两份 DPAPI 凭据、打开密钥库、用私钥生成内存 CSR、导出公开证书并比较指纹与密钥库字节，同时检查并限制目录 ACL。CSR 与密码不写盘、不打印。`build --source backup` 使用备份解密出的凭据，通过现有四项环境变量输入约定串行运行 debug/release 单元测试、debug/release lint、debug 与正式 APK 构建，随后校验签名、证书连续性、包名、版本及非 debuggable 标志，并生成本地发布资产和校验清单。本机使用已存在的 Robolectric init 脚本传递代理和原版测试运行库，关闭 Kotlin 增量编译；这些本地设置不提交、不改变 Linux CI。
 
 `generate` 仅用于首次创建；只要任一签名目录存在就拒绝执行，禁止覆盖已有正式签名。不要删除已有目录以绕过保护。后续版本必须保留同一签名，否则已安装正式版无法正常升级。
 

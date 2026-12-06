@@ -35,13 +35,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['status', 'environment', 'secret', 'runs', 'jobs', 'release', 'tag', 'public'])
     parser.add_argument('value', nargs='?')
+    parser.add_argument('--tag', default='v1.0.1')
     args = parser.parse_args()
+    import re
+    assert re.fullmatch(r'v\d+\.\d+\.\d+', args.tag), 'Invalid release tag'
     if args.action == 'status':
         user = api('GET', '/user')
         assert user['login'] == 'liuzifi', 'Stored credential account mismatch'
         repo = api('GET', REPO)
         print(json.dumps({k: repo[k] for k in ['full_name', 'private', 'default_branch', 'html_url']}, indent=2))
-        for suffix in ['/git/ref/tags/v1.0.0', '/releases/latest', '/environments/production']:
+        for suffix in ['/git/ref/tags/' + args.tag, '/releases/latest', '/environments/production']:
             data = api('GET', REPO + suffix)
             print(suffix, 'exists' if data else 'absent')
     elif args.action == 'public':
@@ -82,18 +85,19 @@ def main():
         for job in data['jobs']:
             print(json.dumps({k: job[k] for k in ['id', 'name', 'status', 'conclusion', 'steps']}))
     elif args.action == 'release':
-        data = api('GET', REPO + '/releases/tags/v1.0.0')
+        data = api('GET', REPO + '/releases/tags/' + args.tag)
         if data is None:
             print('Release absent')
         else:
             print(json.dumps({k: data[k] for k in ['id', 'tag_name', 'target_commitish', 'html_url', 'draft', 'prerelease', 'assets']}, indent=2))
     elif args.action == 'tag':
-        assert api('GET', REPO + '/git/ref/tags/v1.0.0') is None, 'Tag already exists'
+        assert api('GET', REPO + '/git/ref/tags/' + args.tag) is None, 'Tag already exists'
+        assert api('GET', REPO + '/releases/tags/' + args.tag) is None, 'Release already exists'
         head = api('GET', REPO + '/git/ref/heads/main')['object']['sha']
         assert head == args.value, 'main changed'
-        api('POST', REPO + '/git/refs', {'ref': 'refs/tags/v1.0.0', 'sha': head})
-        assert api('GET', REPO + '/git/ref/tags/v1.0.0')['object']['sha'] == head
-        print('v1.0.0 verified at ' + head)
+        api('POST', REPO + '/git/refs', {'ref': 'refs/tags/' + args.tag, 'sha': head})
+        assert api('GET', REPO + '/git/ref/tags/' + args.tag)['object']['sha'] == head
+        print(args.tag + ' verified at ' + head)
 
 
 if __name__ == '__main__':

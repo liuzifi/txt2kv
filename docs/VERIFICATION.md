@@ -2,6 +2,24 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
+## v1.0.1 本地修复验证（2026-12-06）
+
+本轮仅修改 txt2kv-publish，版本 1.0.1 / code 2；未上传 GitHub、未创建 tag 或远程 Release、未修改生产 Worker。下文 v1.0.0 是历史发布证据，不代表 v1.0.1 已发布。
+
+修复根因与请求行为：
+
+- v1.0.0 已有 WorkManager 30 秒起始指数退避，并非完全无退避；旧实现每次本地修改追加一次网络任务，启动也触发全量同步；现改为本地保存零网络排队，远端默认 30 分钟，可选 15/30/60/120/360 分钟或仅手动。配置变化取消旧配置任务再重调度，启动保持已有周期任务。自动触发统一检查持久 lastAttempt、nextAt、退避和认证状态；401/403 后暂停至重新登录。手动唯一任务 KEEP 去重，短时间连续完成也有 5 秒门控；非计费网络约束包含手动同步。后台不能承诺准点。
+- 旧实现每个文档各自获取完整目录并无条件写标签/文件夹；现每轮获取并复用一份文档目录、一份文件夹目录（常规目录请求固定 2 次），每个待上传正文仍需定点读取版本，正文改变才条件写入，分类仅与独立基线差异时写入。分类未改变时保留远端独立变化；同字段并发更改进入冲突。新建、重命名、删除及未知结果核验会增加必要请求，不承诺所有操作固定请求数。
+- 旧 no-op 比较发生在 revision 自增之后；现先比较变更再增 revision/建历史/排队。上传只确认匹配的快照修订，后续编辑继续待处理；冲突标记事务读取最新正文，不用请求前文档覆盖新修订。刚写后 120 秒内的较旧版本或短期 404 延后核验，超过窗口仍检查真实冲突；不宣称消除 KV 全部竞态。
+- 编辑选区与 composition 状态变化不提交正文，状态行固定单行触控高度；草稿 writer 顺序落盘、合并排队值，离页关闭 channel 排空后结束 owned job。编辑期间不将远端正文灌入 Room/输入框；干净态回读仅更新有效选区。进程被强杀仍不能保证最后一瞬间未完成的磁盘写入。
+- 同步中心提供全屏待处理/错误/冲突/恢复入口、立即同步及仅上传；仅上传仍做目录和目标版本检查。首页、编辑器图标和状态行、设置均有入口。分享搜索为本地名称/url/key 匹配，不联网；显式刷新 busy 防重入。有效期格式未可靠解析，按原值展示，不虚构有效状态筛选。
+
+已执行独立纯 Kotlin/JUnit 测试 53 项通过（原有 35 + 同步策略 18）；覆盖间隔边界、仅手动、认证阻断、退避上限、短期旧读/新版本/窗口到期、相同正文不保存与后续修订不确认。Gradle debug/release 各 53 项，报告均为 0 failure/error/skip。静态项目检查（tag 门禁 v1.0.1）和 git diff --check 通过。曾在中间构建发现时间显示语法错误及独立测试脚本类参数拼接错误，已修复后重跑，不将失败轮次记为通过。
+
+最终签名构建（tools/local_signing.py build --source backup，执行 testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease、assembleDebug、assembleRelease）：BUILD SUCCESSFUL in 3m 1s，116 actionable tasks；debug/release lint 均 0 errors、10 warnings（依赖更新与备份规则提示，与 v1.0.0 相同构成）。apksigner 验证通过，APK Signature Scheme v2、单签名者 RSA 3072；证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与两份正式密钥库及 v1.0.0 发布证书一致。aapt：app.text2kv、versionName 1.0.1、versionCode 2、minSdk 26、targetSdk 35、非 debuggable。产物 [text2kv-v1.0.1.apk](../dist/text2kv-v1.0.1.apk) 12,511,740 字节，SHA-256 5e41b2def19037425ff07df0353c17f4f8d79501bb80c5272e2f21d59017ecf5；dist 同步生成 version.json 与 SHA256SUMS。构建前两份签名材料 DPAPI 恢复、keytool 打开、私钥 CSR、受限 ACL 全部复验通过；构建与 Gradle daemon 共 30 份日志按实际密码内存匹配扫描，未发现明文。
+
+限制：没有设备或模拟器验证 WorkManager 实际触发、Room 并发集成、IME、旋转、小屏、TalkBack、大字体、升级安装与网络故障恢复。JVM 策略测试不是这些行为的集成证明；旧版缓存缺失的元数据历史基线无法重建，首次兼容采用保守本地基线。KV 仍无原子 CAS、mutationId 或增量 cursor。Context7 已查询 AndroidX WorkManager 文档但服务未返回匹配结果；本轮未升级依赖或 CI action 版本，API 兼容性由固定 2.9.1 实际编译核验。
+
 ## GitHub v1.0.0 发布实测
 
 - 公开仓库：https://github.com/liuzifi/txt2kv ，默认分支 main。原工程逐文件 Git blob 比对一致后移至 legacy-web，原始提交 80917b2c1cba9574657894a414115b8bed09b1ed 仍为当前提交祖先；未强推或重写历史。

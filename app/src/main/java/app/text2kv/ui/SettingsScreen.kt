@@ -19,7 +19,7 @@ import kotlinx.coroutines.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
-fun SettingsScreen(repo: Repository,settings: Settings,onError: (String)->Unit,onStatus: (String)->Unit) {
+fun SettingsScreen(repo: Repository,settings: Settings,onError: (String)->Unit,onStatus: (String)->Unit,onSync: ()->Unit) {
     val scope=rememberCoroutineScope(); val context=LocalContext.current
     var server by remember(settings.server) {mutableStateOf(settings.server)}
     var identity by remember {mutableStateOf("默认账户")}; var token by remember {mutableStateOf("")}
@@ -65,7 +65,11 @@ fun SettingsScreen(repo: Repository,settings: Settings,onError: (String)->Unit,o
         var extension by remember(settings.extension) {mutableStateOf(settings.extension)}
         OutlinedTextField(extension,{extension=it},label={Text("默认导出与分享扩展名")});TextButton({if(extension.matches(Regex("txt|md|json|csv|xml|html|js|css|ya?ml"))) save(settings.copy(extension=extension)) else onError("请选择支持的扩展名")}) {Text("保存扩展名")}
         HorizontalDivider();Text("同步与离线",style=MaterialTheme.typography.titleLarge)
-        SettingSwitch("仅非计费网络后台同步",settings.wifiOnly) {save(settings.copy(wifiOnly=it))}
+        Text("远端同步",style=MaterialTheme.typography.titleMedium)
+        Choices("自动同步间隔",settings.syncMinutes.toString(),listOf("15","30","60","120","360","0")) {save(settings.copy(syncMinutes=it.toInt()))}
+        Text("单位：分钟；0 表示仅手动。默认 30 分钟。本地草稿持续自动保存，不会每次保存都请求服务器。系统可能因省电或网络推迟后台任务，间隔不是准点承诺。",style=MaterialTheme.typography.bodySmall)
+        TextButton(onSync) {Text("打开同步中心")}
+        SettingSwitch("仅非计费网络同步（含手动）",settings.wifiOnly) {save(settings.copy(wifiOnly=it))}
         TextButton({task {repo.offline {i,n->progress="下载离线包 $i/$n"};progress="全部正文已缓存"}}) {Text("下载所有正文离线包")}
         Text(progress)
         TextButton({clearCache=true;confirmation=""}) {Text("清除当前账户本地缓存并退出")}

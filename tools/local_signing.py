@@ -165,7 +165,7 @@ def build(directory):
     env = signing_env(directory)
     # Existing runner sets isolated JDK/SDK and never emits credentials.
     result = subprocess.run([sys.executable, str(ROOT / 'tools/run_local_gradle.py'),
-                             'testDebugUnitTest', 'testReleaseUnitTest', 'lintRelease', 'assembleRelease'], env=env)
+                             'testDebugUnitTest', 'testReleaseUnitTest', 'lintDebug', 'lintRelease', 'assembleDebug', 'assembleRelease'], env=env)
     if result.returncode:
         raise RuntimeError('Release Gradle checks failed')
     sdk = ROOT / '.local-tools/android-sdk/build-tools/35.0.0'

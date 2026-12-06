@@ -29,6 +29,9 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import app.text2kv.SyncWorker
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -43,6 +46,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     val operations by remember(settings.account) { repo.store.observeOperations(settings.account) }.collectAsStateWithLifecycle(emptyList())
     val conflicts by remember(settings.account) { repo.store.observeConflicts(settings.account) }.collectAsStateWithLifecycle(emptyList())
     val run by remember(settings.account) { repo.store.run(settings.account) }.collectAsStateWithLifecycle(null)
+    val timing by repo.preferences.syncTiming.collectAsStateWithLifecycle(SyncTiming())
     var tab by rememberSaveable { mutableIntStateOf(0) }; var selected by rememberSaveable(settings.account) { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }; var folderFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var menuDoc by remember { mutableStateOf<Document?>(null) }; var dialog by remember { mutableStateOf("") }
@@ -61,7 +65,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
         Box(Modifier.padding(padding).fillMaxSize()) {
             if(selected!=null && !(wide && tab==0)) {
                 val doc=docs.find { it.id==selected }
-                if(doc!=null) key(doc.id) {EditorScreen(repo,doc,settings,dark,onBack={selected=null},onMore={menuDoc=doc},onError={notify(it)})} else Text("正在加载文档…")
+                if(doc!=null) key(doc.id) {EditorScreen(repo,doc,settings,dark,onBack={selected=null},onMore={menuDoc=doc},onError={notify(it)},onSync={syncOpen=true})} else Text("正在加载文档…")
             } else when(tab) {
                 0 -> Row(Modifier.fillMaxSize()) {
                     Column(if(wide) Modifier.width(360.dp).fillMaxHeight() else Modifier.fillMaxSize()) {
@@ -95,7 +99,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                         VerticalDivider()
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             val doc=docs.find {it.id==selected}
-                            if(doc!=null) key(doc.id) {EditorScreen(repo,doc,settings,dark,onBack={selected=null},onMore={menuDoc=doc},onError={notify(it)})}
+                            if(doc!=null) key(doc.id) {EditorScreen(repo,doc,settings,dark,onBack={selected=null},onMore={menuDoc=doc},onError={notify(it)},onSync={syncOpen=true})}
                             else Text("选择左侧文档阅读或编辑",Modifier.padding(24.dp))
                         }
                     }
@@ -120,19 +124,22 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                     } }
                 }
                 2 -> SharesScreen(repo,settings,onError={notify(it)},onQr={qr=it},onShare={shareText(it)},onOpen={key-> docs.find {it.remoteKey==key}?.let {selected=it.id}})
-                3 -> SettingsScreen(repo,settings,onError={notify(it)},onStatus={notify(it)})
+                3 -> SettingsScreen(repo,settings,onError={notify(it)},onStatus={notify(it)},onSync={syncOpen=true})
             }
         }
     }
     BackHandler(selected!=null) { selected=null }
     menuDoc?.takeIf { dialog.isEmpty() }?.let { d -> ModalBottomSheet(onDismissRequest={menuDoc=null}) {
         LazyColumn(Modifier.navigationBarsPadding()) {
-            item { Text(d.name,Modifier.padding(16.dp),style=MaterialTheme.typography.titleLarge) }
-            val actions=listOf("重命名","置顶/取消置顶","编辑标签","移动文件夹","分享链接","历史版本","导出文档","系统分享正文","原文直链","删除文档")
-            items(actions) { action -> TextButton(onClick={
+            item { Column(Modifier.padding(16.dp)) {Text(d.name,style=MaterialTheme.typography.titleLarge,maxLines=3);Text(if(d.conflict) "存在冲突" else if(d.revision!=d.syncedRevision) "本地已保存 · 待同步" else "远端已同步",style=MaterialTheme.typography.labelMedium)} }
+            val actions=listOf("重命名",if(d.pinned) "取消置顶" else "置顶","编辑标签","移动文件夹","分享链接","历史版本","导出文档","系统分享正文","原文直链","删除文档")
+            items(actions) { action ->
+                if(action in listOf("分享链接","删除文档")) HorizontalDivider()
+                val icon=when(action) {"重命名"->Icons.Default.Edit;"置顶","取消置顶"->Icons.Default.PushPin;"编辑标签"->Icons.Default.Label;"移动文件夹"->Icons.Default.Folder;"分享链接","系统分享正文"->Icons.Default.Share;"历史版本"->Icons.Default.History;"导出文档"->Icons.Default.Download;"原文直链"->Icons.Default.Link;else->Icons.Default.Delete}
+                ListItem(headlineContent={Text(action,color=if(action=="删除文档") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},leadingContent={Icon(icon,null,tint=if(action=="删除文档") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {
                 when(action) {
                     "重命名" -> prompt(action,d.name)
-                    "置顶/取消置顶" -> {task {repo.mutate(d.id) {it.copy(pinned=!it.pinned)}}; menuDoc=null}
+                    "置顶","取消置顶" -> {task {repo.mutate(d.id) {it.copy(pinned=!it.pinned)}}; menuDoc=null}
                     "编辑标签" -> prompt(action,JSONArray(d.tags).strings().joinToString(","))
                     "移动文件夹" -> dialog=action
                     "分享链接" -> prompt(action,"0")
@@ -142,11 +149,11 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                     "原文直链" -> {task {shareText(repo.api().rawUrl(d.remoteKey ?: d.name,settings.extension))}; menuDoc=null}
                     "删除文档" -> prompt(action)
                 }
-            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {Text(action)} }
+            }) }
         }
     } }
     if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档")) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()).imePadding()) {
             when(dialog) {
                 "移动文件夹" -> { TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder="")}}; dialog=""; menuDoc=null}) {Text("未分组")}; folders.filter {!it.deleted}.forEach { f -> TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder=f.id)}}; dialog=""; menuDoc=null}) {Text(f.name)} } }
                 "删除文档" -> Text("确认删除？本地保留恢复副本；远端删除会注销相关分享。")
@@ -170,13 +177,30 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     }) {Text("确认")} },dismissButton={TextButton({dialog=""}) {Text("取消")}})
     if(dialog=="历史版本" && menuDoc!=null) HistoryDialog(repo,menuDoc!!,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
     if(dialog=="导出文档" && menuDoc!=null) ExportDialog(menuDoc!!,settings.extension,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
-    if(syncOpen) ModalBottomSheet(onDismissRequest={syncOpen=false}) {
-        LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding(),contentPadding=PaddingValues(16.dp)) {
-            item { Text("同步中心",style=MaterialTheme.typography.titleLarge); Text(run?.status ?: "尚未同步"); TextButton({task {repo.retry()}}) {Text("重试待处理任务")} }
+    if(syncOpen && conflict==null) Dialog(onDismissRequest={syncOpen=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        Surface(Modifier.fillMaxSize()) {Column(Modifier.systemBarsPadding()) {
+        TopAppBar(title={Text("同步中心")},navigationIcon={IconButton({syncOpen=false}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}})
+        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            item {
+                Text(run?.status ?: "尚未同步")
+                Text("上次尝试："+if(timing.lastAttempt==0L) "尚无" else date(timing.lastAttempt))
+                Text("上次成功："+if(timing.lastSuccess==0L) "尚无" else date(timing.lastSuccess))
+                val nextTime = if(timing.nextAt > 0L) timing.nextAt else SyncPolicy.next(settings.syncMinutes,timing.lastAttempt,timing.blockedUntil,System.currentTimeMillis())
+                Text(if(timing.authRequired) "认证已过期，请在设置重新登录" else if(settings.syncMinutes==0) "仅手动同步；本地草稿仍自动保存" else "下次最早："+date(nextTime)+"（系统可能延后）")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    Button({SyncWorker.manual(context,settings)},enabled=settings.server.isNotBlank() && !timing.authRequired) {Text("立即同步")}
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton({SyncWorker.manual(context,settings,true)},enabled=operations.isNotEmpty() && !timing.authRequired) {Text("仅上传待处理")}
+                }
+                Text("同一时刻仅保留一个手动任务；网络限制同样适用。仅上传仍需读取目录及目标版本以避免覆盖。",style=MaterialTheme.typography.bodySmall)
+                HorizontalDivider();Text("待处理 / 失败 · ${operations.size} 项",style=MaterialTheme.typography.titleMedium)
+            }
             items(operations,key={it.id}) { op -> Text("${docs.find {it.id==op.target}?.name ?: folders.find {it.id==op.target}?.name ?: op.target} · ${op.kind} · 尝试 ${op.attempts}\n${op.error}",Modifier.padding(vertical=8.dp)); if(op.kind=="folder" && op.uncertain) TextButton({task {val remotes=repo.api().folders(); val candidates=remotes.filter {it.getString("name")==folders.find {f->f.id==op.target}?.name}; check(candidates.size==1) {"远端同名文件夹不唯一，请先在服务端核对"}; repo.reconcileFolder(op.target,candidates.single().getString("id"))}}) {Text("核对并映射唯一同名远端文件夹")} }
+            item {HorizontalDivider();Text("冲突 · ${conflicts.size} 项",style=MaterialTheme.typography.titleMedium)}
             items(conflicts,key={it.docId}) { c -> TextButton({conflict=c; merge=docs.find {it.id==c.docId}?.content ?: c.local}) {Text("处理冲突："+docs.find {it.id==c.docId}?.name)} }
             items(docs.filter {it.deleted},key={it.id}) { d -> TextButton({task {repo.mutate(d.id) {it.copy(deleted=false)}}}) {Text("恢复删除副本：${d.name}")} }
         }
+        } }
     }
     conflict?.let { c -> AlertDialog(onDismissRequest={conflict=null},title={Text("冲突保留 · ${c.reason}")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState())) {
         Text("基线\n${c.base}"); HorizontalDivider(); Text("远端\n${c.remote}"); HorizontalDivider(); OutlinedTextField(merge,{merge=it},label={Text("本地 / 人工合并")})

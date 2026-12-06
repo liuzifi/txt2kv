@@ -9,6 +9,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -37,40 +41,45 @@ import kotlinx.coroutines.channels.Channel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean,onBack: ()->Unit,onMore: ()->Unit,onError: (String)->Unit) {
+fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean,onBack: ()->Unit,onMore: ()->Unit,onError: (String)->Unit,onSync: ()->Unit) {
     val context=LocalContext.current
     var value by rememberSaveable(doc.id,stateSaver=TextFieldValue.Saver) { mutableStateOf(TextFieldValue(doc.content)) }
     var mode by rememberSaveable(doc.id) { mutableStateOf(settings.layout) }
     var lastPersisted by remember(doc.id) { mutableStateOf(doc.content) }
     var status by remember(doc.id) { mutableStateOf("本地已保存") }
-    var more by remember { mutableStateOf(false) }; var find by rememberSaveable { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }; var tools by remember { mutableStateOf(false) }; var find by rememberSaveable { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }; var first by remember { mutableStateOf("") }; var second by remember { mutableStateOf("") }; var third by remember { mutableStateOf("") }
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val undo=remember(doc.id) { mutableStateListOf<TextFieldValue>() }; val redo=remember(doc.id) { mutableStateListOf<TextFieldValue>() }
     val scope=rememberCoroutineScope()
     val scroll=rememberScrollState()
     // Writer lifetime survives composition disposal; completion is reported only after Room commits.
-    val writer=remember(repo,doc.id) { DraftWriter(repo,doc.id,onError) { saved -> lastPersisted=saved; if(value.text==saved) status="本地已保存" } }
-    fun save() { writer.offer(value.text); status="正在写入本地" }
+    val currentError by rememberUpdatedState(onError)
+    val writer=remember(repo,doc.id) { DraftWriter(repo,doc.id,{currentError(it)}) { saved -> lastPersisted=saved; if(value.text==saved) status="本地已保存" } }
+    fun save() { if(value.text!=lastPersisted) { writer.offer(value.text); status="正在写入本地" } }
     fun update(next: TextFieldValue,history: Boolean=true) {
         if(history && next.text!=value.text && value.composition==null) { undo.add(value); if(undo.size>100) undo.removeAt(0); redo.clear() }
-        value=next; status="正在保存本地草稿"
-        // Every change is immediately handed to an ordered writer; only network requests are coalesced.
-        writer.offer(next.text)
+        val textChanged=SyncPolicy.shouldPersist(value.text,next.text)
+        value=next
+        if(textChanged) { status="本地草稿保存中"; writer.offer(next.text) }
     }
     fun apply(edit: Edit) { if(value.composition==null) update(TextFieldValue(edit.text,TextRange(edit.start,edit.end))) }
     fun command(name: String) { apply(Formatting.command(value.text,value.selection.min,value.selection.max,name)) }
     fun undoAction() { if(undo.isNotEmpty()) { redo.add(value); val previous=undo.removeAt(undo.lastIndex); update(previous,false) } }
     fun redoAction() { if(redo.isNotEmpty()) { undo.add(value); update(redo.removeAt(redo.lastIndex),false) } }
     fun back() { save(); onBack() }
-    LaunchedEffect(doc.content,doc.loaded) { if(doc.loaded && value.text==lastPersisted && value.text!=doc.content) { value=TextFieldValue(doc.content); lastPersisted=doc.content } }
+    LaunchedEffect(doc.content,doc.loaded) { if(doc.loaded && doc.revision==doc.syncedRevision && value.composition==null && value.text==lastPersisted && value.text!=doc.content && !writer.pending) {
+        value=value.copy(text=doc.content,selection=TextRange(value.selection.start.coerceIn(0,doc.content.length),value.selection.end.coerceIn(0,doc.content.length)),composition=null)
+        lastPersisted=doc.content
+    } }
     LaunchedEffect(value.text) { delay(settings.autosaveMs.toLong()); if(value.text!=lastPersisted) save() }
     val lifecycle=LocalLifecycleOwner.current
     val currentSave by rememberUpdatedState({save()})
     DisposableEffect(lifecycle,doc.id) {
+        repo.beginEditing(doc.id)
         val observer=LifecycleEventObserver { _,event -> if(event==Lifecycle.Event.ON_STOP) currentSave() }
         lifecycle.lifecycle.addObserver(observer)
-        onDispose { currentSave(); lifecycle.lifecycle.removeObserver(observer) }
+        onDispose { currentSave(); writer.close(); repo.endEditing(doc.id); lifecycle.lifecycle.removeObserver(observer) }
     }
     BackHandler {back()}
     Column(Modifier.fillMaxSize().imePadding().onPreviewKeyEvent { event ->
@@ -81,13 +90,24 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
         else if(event.key==Key.Enter && !event.isShiftPressed && value.selection.collapsed) {apply(Formatting.newline(value.text,value.selection.start));true} else false
     }) {
         val clipboard=LocalClipboardManager.current
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            TextButton({back()}) {Text("返回")}; TextButton(onMore) {Text(doc.name)}; TextButton({save()}) {Text("保存")}
-            TextButton({clipboard.setText(AnnotatedString(value.text.substring(value.selection.min,value.selection.max).ifEmpty {value.text}))}) {Text("复制选区/全文")}
-            TextButton({mode=if(mode=="preview") "edit" else "preview"}) {Text(if(mode=="preview") "编辑" else "预览")}
-            TextButton({mode="split"}) {Text("分屏")}; TextButton({find=!find}) {Text("查找")}
+        TopAppBar(title={Text(doc.name,maxLines=1,overflow=TextOverflow.Ellipsis)},
+            navigationIcon={IconButton({back()}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}},
+            actions={
+                IconButton(onSync) {Icon(Icons.Default.Sync,"同步中心")}
+                IconButton({mode=if(mode=="preview") "edit" else "preview"}) {Icon(if(mode=="preview") Icons.Default.Edit else Icons.Default.Visibility,"切换编辑与预览")}
+                Box {IconButton({tools=true}) {Icon(Icons.Default.MoreVert,"更多操作")}
+                    DropdownMenu(tools,{tools=false}) {
+                        DropdownMenuItem(text={Text("文档操作")},leadingIcon={Icon(Icons.Default.Description,null)},onClick={tools=false;save();onMore()})
+                        DropdownMenuItem(text={Text("保存本地草稿")},leadingIcon={Icon(Icons.Default.Save,null)},onClick={tools=false;save()})
+                        DropdownMenuItem(text={Text("复制选区 / 全文")},leadingIcon={Icon(Icons.Default.ContentCopy,null)},onClick={tools=false;clipboard.setText(AnnotatedString(value.text.substring(value.selection.min,value.selection.max).ifEmpty {value.text}))})
+                        DropdownMenuItem(text={Text("编辑预览分屏")},leadingIcon={Icon(Icons.Default.VerticalSplit,null)},onClick={tools=false;mode="split"})
+                        DropdownMenuItem(text={Text("查找替换")},leadingIcon={Icon(Icons.Default.Search,null)},onClick={tools=false;find=!find})
+                    }
+                }
+            })
+        Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick=onSync).padding(horizontal=16.dp),contentAlignment=androidx.compose.ui.Alignment.CenterStart) {
+            Text(if(doc.conflict) "有同步冲突 · 点击处理" else "$status · "+if(doc.revision==doc.syncedRevision) "远端已同步" else "待远端同步",maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall)
         }
-        Text(if(doc.conflict) "同步冲突：请在同步中心处理；草稿继续保留" else "$status · "+if(doc.revision==doc.syncedRevision) "远端已同步" else "远端待同步",Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall)
         if(find) FindBar(value,onChange={update(it)},onClose={find=false},onError=onError)
         if(!doc.loaded) { Text("正文尚未缓存，联网加载成功后可编辑。",Modifier.padding(16.dp)); TextButton({scope.launch {try {repo.load(doc.id)} catch(e:Exception) {onError(e.message ?: "加载失败")}}}) {Text("加载正文")}; return@Column }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -135,7 +155,7 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
             commands.chunked(4).forEach { row -> Row(Modifier.fillMaxWidth()) {row.forEach { name -> TextButton({if(name in listOf("链接","图片","表格","跳转行")) {dialog=name; first="";second="";third=""} else command(name); more=false},Modifier.weight(1f).heightIn(min=48.dp)) {Text(name)} } } }
         }
     }
-    if(dialog.isNotBlank()) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={Column {
+    if(dialog.isNotBlank()) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog,maxLines=2,overflow=TextOverflow.Ellipsis)},text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()).imePadding()) {
         OutlinedTextField(first,{first=it},label={Text(when(dialog) {"图片","链接"->"HTTPS URL"; "表格"->"行数（1–50）";else->"行号"})})
         if(dialog in listOf("图片","链接","表格")) OutlinedTextField(second,{second=it},label={Text(if(dialog=="表格") "列数（1–20）" else "说明")})
         if(dialog=="图片") OutlinedTextField(third,{third=it},label={Text("title（可选）")})
@@ -159,10 +179,24 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
 }
 private class DraftWriter(repo: Repository,id: String,onError: (String)->Unit,onSaved: (String)->Unit) {
     private val channel=Channel<String>(Channel.CONFLATED)
-    init { CoroutineScope(SupervisorJob()+Dispatchers.IO).launch {
-        for(content in channel) try { val d=repo.store.doc(id); if(d!=null && d.loaded) { if(d.content!=content) repo.edit(id,content); withContext(Dispatchers.Main) {onSaved(content)} } } catch(e:CancellationException) {throw e} catch(_:Exception) {withContext(Dispatchers.Main) {onError("本地草稿写入失败，请保留编辑器内容并重试")}}
+    private val job=SupervisorJob()
+    @Volatile var pending=false
+        private set
+    private var latest=""
+    init { CoroutineScope(job+Dispatchers.IO).launch {
+        try {
+            for(content in channel) try {
+                val d=repo.store.doc(id)
+                if(d!=null && d.loaded) {
+                    if(d.content!=content) repo.edit(id,content)
+                    withContext(Dispatchers.Main) {pending=latest!=content; onSaved(content)}
+                }
+            } catch(e:CancellationException) {throw e} catch(_:Exception) {withContext(Dispatchers.Main) {onError("本地草稿写入失败，请保留编辑器内容并重试")}}
+        } finally {job.complete()}
     } }
-    fun offer(value: String) {channel.trySend(value)}
+    fun offer(value: String) {latest=value;pending=true;channel.trySend(value)}
+    /** Closing drains the final conflated value before completing the owned job. */
+    fun close() {channel.close()}
 }
 @SuppressLint("SetJavaScriptEnabled")
 @Composable

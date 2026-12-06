@@ -38,6 +38,10 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             check(old.loaded) { "正文尚未缓存，请联网加载后再编辑" }
             val transformed = transform(old)
             if(transformed == old) return@withTransaction
+            if(transformed.name != old.name) {
+                require(transformed.name == DocumentNames.normalize(transformed.name))
+                DocumentNames.requireAvailable(transformed.name, store.docs(old.account).filter { it.id != old.id }.map { it.name to it.remoteKey })
+            }
             val metadataBaseline = if(old.baseMetadata=="{}" && old.remoteKey!=null)
                 json("pinned" to old.pinned,"tags" to JSONArray(old.tags),"folderId" to remoteFolderId(old)).toString() else old.baseMetadata
             val next = transformed.copy(revision = old.revision + 1, updatedAt = System.currentTimeMillis(),baseMetadata=metadataBaseline)
@@ -340,7 +344,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         val s=settings(); store.operations(s.account).forEach { store.put(it.copy(error="")) }; enqueue()
     }
     companion object {
-        fun validateName(name: String) { require(name.isNotBlank() && name.length<=512 && !name.startsWith("share_") && !name.startsWith("folder_") && !name.startsWith("fdoc_") && !name.startsWith("hist_") && name!="__t2kv_settings" && !name.contains('\u0000') && !name.endsWith("/share")) { "文档名为空、过长或属于服务保留名称" } }
+        fun validateName(name: String) { DocumentNames.normalize(name) }
         fun initials(name: String): String {
             val collator=android.icu.text.Collator.getInstance(android.icu.util.ULocale("zh_CN@collation=pinyin"))
             return SearchText.initials(name) {a,b -> collator.compare(a,b)}

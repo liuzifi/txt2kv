@@ -40,6 +40,7 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     lint { abortOnError = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 // Fail before any release task executes, including prerequisites of packaging.
 // Matching the resolved graph also covers qualified and abbreviated task names.
@@ -72,6 +73,9 @@ dependencies {
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
+    testDebugImplementation("org.robolectric:robolectric:4.14.1")
+    testDebugImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

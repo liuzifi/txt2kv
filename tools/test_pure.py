@@ -18,11 +18,11 @@ classpath=os.pathsep.join(str(p) for p in list(deps.glob('*.jar'))+[lib/'kotlin-
 compiler=os.pathsep.join(str(p) for p in lib.glob('*.jar'))
 output=tools/'pure-tests'
 output.mkdir(exist_ok=True)
-sources=[root/"app/src/main/java/app/text2kv/data/SyncPolicy.kt",root/'app/src/main/java/app/text2kv/editor/Formatting.kt',root/'app/src/main/java/app/text2kv/editor/Markdown.kt',root/'app/src/main/java/app/text2kv/editor/ThreeWayMerge.kt',root/'app/src/main/java/app/text2kv/editor/SearchText.kt']+list((root/'app/src/test/java/app/text2kv').glob('*Test.kt'))
+sources=[root/"app/src/main/java/app/text2kv/data/DocumentNames.kt",root/"app/src/main/java/app/text2kv/data/SyncPolicy.kt",root/'app/src/main/java/app/text2kv/editor/Formatting.kt',root/'app/src/main/java/app/text2kv/editor/Markdown.kt',root/'app/src/main/java/app/text2kv/editor/ThreeWayMerge.kt',root/'app/src/main/java/app/text2kv/editor/SearchText.kt']+[p for p in (root/'app/src/test/java/app/text2kv').glob('*Test.kt') if not p.name.endswith('UiTest.kt')]
 command=[str(java),'-cp',compiler,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','17','-classpath',classpath,'-d',str(output)]+[str(p) for p in sources]
 result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 print(result.stdout.decode('utf-8',errors='replace'))
 if result.returncode: raise SystemExit(result.returncode)
-result=subprocess.run([str(java),'-cp',str(output)+os.pathsep+classpath,'org.junit.runner.JUnitCore','app.text2kv.FormattingTest','app.text2kv.MarkdownTest','app.text2kv.ThreeWayMergeTest','app.text2kv.FeatureGapTest','app.text2kv.SyncPolicyTest'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+result=subprocess.run([str(java),'-cp',str(output)+os.pathsep+classpath,'org.junit.runner.JUnitCore','app.text2kv.FormattingTest','app.text2kv.MarkdownTest','app.text2kv.ThreeWayMergeTest','app.text2kv.FeatureGapTest','app.text2kv.SyncPolicyTest','app.text2kv.DocumentNamesTest'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
 print(result.stdout.decode('utf-8',errors='replace'))
 raise SystemExit(result.returncode)

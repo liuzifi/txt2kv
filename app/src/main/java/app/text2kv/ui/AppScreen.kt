@@ -30,8 +30,6 @@ import com.google.zxing.MultiFormatWriter
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import app.text2kv.SyncWorker
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -152,7 +150,8 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
             }) }
         }
     } }
-    if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档")) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
+    if(dialog=="重命名" && menuDoc!=null) RenameDocumentDialog(menuDoc!!.name,onDismiss={dialog="";menuDoc=null},onRename={name->repo.mutate(menuDoc!!.id) {it.copy(name=name)}})
+    if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档","重命名")) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
         Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()).imePadding()) {
             when(dialog) {
                 "移动文件夹" -> { TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder="")}}; dialog=""; menuDoc=null}) {Text("未分组")}; folders.filter {!it.deleted}.forEach { f -> TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder=f.id)}}; dialog=""; menuDoc=null}) {Text(f.name)} } }
@@ -177,31 +176,11 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     }) {Text("确认")} },dismissButton={TextButton({dialog=""}) {Text("取消")}})
     if(dialog=="历史版本" && menuDoc!=null) HistoryDialog(repo,menuDoc!!,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
     if(dialog=="导出文档" && menuDoc!=null) ExportDialog(menuDoc!!,settings.extension,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
-    if(syncOpen && conflict==null) Dialog(onDismissRequest={syncOpen=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Surface(Modifier.fillMaxSize()) {Column(Modifier.systemBarsPadding()) {
-        TopAppBar(title={Text("同步中心")},navigationIcon={IconButton({syncOpen=false}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}})
-        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            item {
-                Text(run?.status ?: "尚未同步")
-                Text("上次尝试："+if(timing.lastAttempt==0L) "尚无" else date(timing.lastAttempt))
-                Text("上次成功："+if(timing.lastSuccess==0L) "尚无" else date(timing.lastSuccess))
-                val nextTime = if(timing.nextAt > 0L) timing.nextAt else SyncPolicy.next(settings.syncMinutes,timing.lastAttempt,timing.blockedUntil,System.currentTimeMillis())
-                Text(if(timing.authRequired) "认证已过期，请在设置重新登录" else if(settings.syncMinutes==0) "仅手动同步；本地草稿仍自动保存" else "下次最早："+date(nextTime)+"（系统可能延后）")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Button({SyncWorker.manual(context,settings)},enabled=settings.server.isNotBlank() && !timing.authRequired) {Text("立即同步")}
-                    Spacer(Modifier.width(8.dp))
-                    OutlinedButton({SyncWorker.manual(context,settings,true)},enabled=operations.isNotEmpty() && !timing.authRequired) {Text("仅上传待处理")}
-                }
-                Text("同一时刻仅保留一个手动任务；网络限制同样适用。仅上传仍需读取目录及目标版本以避免覆盖。",style=MaterialTheme.typography.bodySmall)
-                HorizontalDivider();Text("待处理 / 失败 · ${operations.size} 项",style=MaterialTheme.typography.titleMedium)
-            }
-            items(operations,key={it.id}) { op -> Text("${docs.find {it.id==op.target}?.name ?: folders.find {it.id==op.target}?.name ?: op.target} · ${op.kind} · 尝试 ${op.attempts}\n${op.error}",Modifier.padding(vertical=8.dp)); if(op.kind=="folder" && op.uncertain) TextButton({task {val remotes=repo.api().folders(); val candidates=remotes.filter {it.getString("name")==folders.find {f->f.id==op.target}?.name}; check(candidates.size==1) {"远端同名文件夹不唯一，请先在服务端核对"}; repo.reconcileFolder(op.target,candidates.single().getString("id"))}}) {Text("核对并映射唯一同名远端文件夹")} }
-            item {HorizontalDivider();Text("冲突 · ${conflicts.size} 项",style=MaterialTheme.typography.titleMedium)}
-            items(conflicts,key={it.docId}) { c -> TextButton({conflict=c; merge=docs.find {it.id==c.docId}?.content ?: c.local}) {Text("处理冲突："+docs.find {it.id==c.docId}?.name)} }
-            items(docs.filter {it.deleted},key={it.id}) { d -> TextButton({task {repo.mutate(d.id) {it.copy(deleted=false)}}}) {Text("恢复删除副本：${d.name}")} }
-        }
-        } }
-    }
+    if(syncOpen && conflict==null) SyncCenter(settings,timing,run?.status,docs,folders,operations,conflicts,
+        onDismiss={syncOpen=false},onSync={uploadOnly->SyncWorker.manual(context,settings,uploadOnly)},
+        onReconcile={op->task {val remotes=repo.api().folders(); val candidates=remotes.filter {it.getString("name")==folders.find {f->f.id==op.target}?.name}; check(candidates.size==1) {"远端同名文件夹不唯一，请先在服务端核对"}; repo.reconcileFolder(op.target,candidates.single().getString("id"))}},
+        onConflict={c->conflict=c; merge=docs.find {it.id==c.docId}?.content ?: c.local},
+        onRestore={d->task {repo.mutate(d.id) {it.copy(deleted=false)}}})
     conflict?.let { c -> AlertDialog(onDismissRequest={conflict=null},title={Text("冲突保留 · ${c.reason}")},text={Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState())) {
         Text("基线\n${c.base}"); HorizontalDivider(); Text("远端\n${c.remote}"); HorizontalDivider(); OutlinedTextField(merge,{merge=it},label={Text("本地 / 人工合并")})
     }},confirmButton={TextButton({task {repo.resolve(c.docId,merge,false)};conflict=null}) {Text("提交合并修订")}},dismissButton={Row {TextButton({task {repo.resolve(c.docId,c.remote,true)};conflict=null}) {Text("保留两份")}; TextButton({task {repo.resolve(c.docId,c.remote,false)};conflict=null}) {Text("选远端")}}}) }

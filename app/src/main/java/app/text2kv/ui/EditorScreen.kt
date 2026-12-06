@@ -48,6 +48,8 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
     var lastPersisted by remember(doc.id) { mutableStateOf(doc.content) }
     var status by remember(doc.id) { mutableStateOf("本地已保存") }
     var more by remember { mutableStateOf(false) }; var tools by remember { mutableStateOf(false) }; var find by rememberSaveable { mutableStateOf(false) }
+    var renameOpen by remember(doc.id) { mutableStateOf(false) }
+    if(renameOpen) RenameDocumentDialog(doc.name,onDismiss={renameOpen=false},onRename={name->repo.mutate(doc.id) {it.copy(name=name)}})
     var dialog by remember { mutableStateOf("") }; var first by remember { mutableStateOf("") }; var second by remember { mutableStateOf("") }; var third by remember { mutableStateOf("") }
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val undo=remember(doc.id) { mutableStateListOf<TextFieldValue>() }; val redo=remember(doc.id) { mutableStateListOf<TextFieldValue>() }
@@ -90,7 +92,12 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
         else if(event.key==Key.Enter && !event.isShiftPressed && value.selection.collapsed) {apply(Formatting.newline(value.text,value.selection.start));true} else false
     }) {
         val clipboard=LocalClipboardManager.current
-        TopAppBar(title={Text(doc.name,maxLines=1,overflow=TextOverflow.Ellipsis)},
+        TopAppBar(title={
+            Row(Modifier.heightIn(min=48.dp).clickable(role=androidx.compose.ui.semantics.Role.Button,onClickLabel="重命名文档") {renameOpen=true},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                Text(doc.name,Modifier.weight(1f,false),maxLines=1,overflow=TextOverflow.Ellipsis)
+                Spacer(Modifier.width(4.dp)); Icon(Icons.Default.Edit,"编辑文档名",Modifier.size(18.dp))
+            }
+        },
             navigationIcon={IconButton({back()}) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}},
             actions={
                 IconButton(onSync) {Icon(Icons.Default.Sync,"同步中心")}

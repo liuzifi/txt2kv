@@ -30,6 +30,15 @@
 - 正式 APK 12,577,276 bytes；SHA-256 c3b8fce01b8ec28967d2a8583df1797e7457e8b8f2789fd5908280a56211cadd。apksigner 通过：v2、单签名者 RSA 3072，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版连续；aapt 确认 app.text2kv、1.0.4 / code 5、minSdk 26 / targetSdk 35、非 debuggable。
 - `tools/verify_build_reports.py` 在最终报告上退出码 0 并输出上述计数，可作为本轮机器可读证据。
 
+远程发布与独立验签（实际执行，未沿用历史数据）：
+
+- 本地提交 7217bfe9a2b455dfa734a195b813415cff74ee6a（17 文件，+588/−95）以普通快进推送至 main；推送前 `git ls-remote` 为 0ff4021，推送后读为 7217bfe。`tools/github_admin.py tag` 先断言 main 已更新且 tag/release 均不存在，再创建 v1.0.4，并重读引用确认指向同一提交。
+- 普通 CI [run 47800222048](https://github.com/liuzifi/txt2kv/actions/runs/47800222048) 成功，10 个步骤全绿：verify wrapper and version、安装固定 Android 包、Compile/unit test/lint、Verify debug APK、上传产物。
+- 签名发布 [run 47800460554](https://github.com/liuzifi/txt2kv/actions/runs/47800460554) 成功，逐步骤确认：Check version and tag before signing、Validate and decode persistent signing key、Tests/lint/signed release、Verify signature/package/version/certificate continuity、Publish verified release assets、工作流内部 `sha256sum --check`、Remove signing material。
+- [Release v1.0.4](https://github.com/liuzifi/txt2kv/releases/tag/v1.0.4) 为 latest、非 draft、非 prerelease，含 3 个资产：`text2kv-v1.0.4.apk` 12,577,276 bytes、`version.json` 1,933 bytes、`SHA256SUMS` 164 bytes。
+- `tools/verify_remote_release.py` 从 `releases/latest/download` 重新下载全部资产并通过：SHA256SUMS 逐文件匹配；manifest 的 applicationId/versionName/versionCode/asset/sha256 一致；apksigner 单签名者 v2/RSA 3072，证书 SHA-256 bed0c403…，与既有正式版连续；aapt 确认 app.text2kv / 1.0.4 / code 5 / minSdk 26 / targetSdk 35 / 非 debuggable。
+- 远程 APK SHA-256 为 36b12a4423b752414c72837a800b6c810acaf1ca0b16f268c092edc3e8903b07，与本地构建的 c3b8fce0… 不同属正常：CI 在干净环境重新执行 Gradle 构建，产物非逐字节可复现；两者签名证书、包名与版本元数据一致。证据保存在 `dist/remote-v1.0.4/`（含 verification.json）。
+
 设备边界：没有真机或模拟器验收；实际输入法、旋转、大字号、TalkBack、触屏及升级安装仍待设备验证。Room/fake API 和 Compose JVM 测试不等于生产端到端验证。未修改生产 Worker。
 
 ## v1.0.3 修复与验证（2026-12-06）

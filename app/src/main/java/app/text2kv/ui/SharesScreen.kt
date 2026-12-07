@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,7 +36,10 @@ fun SharesScreen(repo: Repository,settings: Settings,onError: (String)->Unit,onQ
     val count=settings.pageSize.coerceIn(10,200); val pages=((filtered.size+count-1)/count).coerceAtLeast(1)
     LaunchedEffect(pages) {page=page.coerceAtMost(pages-1)}
     Column(Modifier.fillMaxSize().padding(16.dp).collapsingSearchScroll(searchState)) {
-        Text("分享管理",style=MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            Text("分享管理",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+            IconButton({ searchState.expandAndFocus() }) { Icon(Icons.Default.Search,"搜索分享") }
+        }
         Text("缓存链接的有效性需在线核实；服务端全局分享目录可能不完整。",style=MaterialTheme.typography.labelMedium)
         CollapsingSearch(query,{query=it},"本地搜索名称、链接或分享 key",searchState)
         TextButton({if(!busy) {busy=true;scope.launch {try {repo.refreshShares()} catch(e:kotlinx.coroutines.CancellationException) {throw e} catch(e:Exception) {onError(e.message ?: "刷新失败，保留缓存")} finally {busy=false}}}},enabled=!busy) {Text(if(busy) "刷新中…" else "在线刷新")}

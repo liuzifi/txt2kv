@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,6 +58,10 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
         val filter=documentFilter to folderFilter
         if(filter!=previousDocumentFilter) {documentListState.scrollToItem(0);searchState.expand();previousDocumentFilter=filter}
     }
+    var selection by rememberSaveable(settings.account) { mutableStateOf(listOf<String>()) }
+    var moveTargets by rememberSaveable(settings.account) { mutableStateOf(listOf<String>()) }
+    fun toggleSelection(id: String) { selection=if(id in selection) selection-id else selection+id }
+    LaunchedEffect(storedDocs) { selection=selection.filter {id->storedDocs.any {it.id==id && !it.deleted}} }
     var menuDoc by remember { mutableStateOf<Document?>(null) }; var dialog by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }; var input2 by remember { mutableStateOf("") }
     var targetFolder by remember { mutableStateOf<Folder?>(null) }; var targetTag by remember { mutableStateOf("") }
@@ -65,8 +70,23 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     fun prompt(type: String,value: String="") { dialog=type; input=value; input2="" }
     fun notify(value: String) { task { snack.showSnackbar(value) } }
     fun shareText(value: String) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain"; putExtra(Intent.EXTRA_TEXT,value) },"分享")) }
+    if(moveTargets.isNotEmpty()) {
+        val ids=moveTargets.toSet()
+        val account=settings.account
+        MoveDocumentsScreen(ids.size,folders,onDismiss={moveTargets=emptyList()},
+            onCreate={name->check(repo.settings().account==account) {"账户已切换，请重新选择"};repo.createFolder(name)},
+            onMove={destination->
+                val changed=repo.moveDocuments(account,ids,destination)
+                selection=selection.filterNot {it in ids}
+                notify("已移动 $changed 篇文档；已在本地排队同步")
+            })
+        return
+    }
     Scaffold(snackbarHost={ SnackbarHost(snack) },topBar={
-        if(selected==null) TopAppBar(title={ Text("TEXT2KV") },actions={ IconButton(onClick={ syncOpen=true }) { Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else Icons.Default.Sync,"同步中心：${operations.size} 项待处理，${conflicts.size} 个冲突",tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) } })
+        if(selected==null && !(wide && tab==0)) TopAppBar(title={ Text("TEXT2KV") },actions={
+            if(tab==0) IconButton({ searchState.expandAndFocus() }) { Icon(Icons.Default.Search,"搜索文档") }
+            IconButton(onClick={ syncOpen=true }) { Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else Icons.Default.Sync,"同步中心：${operations.size} 项待处理，${conflicts.size} 个冲突",tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+        })
     },bottomBar={ if(selected==null || wide) NavigationBar {
         listOf("文档" to Icons.Default.Description,"分类" to Icons.Default.Folder,"分享" to Icons.Default.Share,"设置" to Icons.Default.Settings).forEachIndexed { i,(name,icon) -> NavigationBarItem(selected=tab==i,onClick={selected=null;tab=i},icon={Icon(icon,name)},label={Text(name)}) }
     } },floatingActionButton={ if(selected==null && tab==0) FloatingActionButton(onClick={ if(settings.naming=="auto") task { selected=repo.create("文档-"+java.util.UUID.randomUUID().toString().take(8),folder=folderFilter?.takeUnless { it=="none" } ?: "") } else prompt("新建文档") }) { Icon(Icons.Default.Add,"新建文档") } }) { padding ->
@@ -77,6 +97,10 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
             } else when(tab) {
                 0 -> Row(Modifier.fillMaxSize()) {
                     Column((if(wide) Modifier.width(360.dp).fillMaxHeight() else Modifier.fillMaxSize()).collapsingSearchScroll(searchState)) {
+                    if(wide) TopAppBar(title={Text("文档")},actions={
+                        IconButton({searchState.expandAndFocus()}) {Icon(Icons.Default.Search,"搜索文档")}
+                        IconButton({syncOpen=true}) {Icon(Icons.Default.Sync,"同步中心")}
+                    })
                     CollapsingSearch(query,{query=it},"搜索标题、正文、拼音首字母；tag:标签",searchState,Modifier.padding(horizontal=16.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
                         FilterChip(folderFilter==null,{folderFilter=null},label={Text("全部")})
@@ -86,15 +110,23 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                     if(query.isBlank() && settings.recent.isNotBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) { settings.recent.split('\n').filter { it.isNotBlank() }.forEach { recent -> TextButton({query=recent}) {Text(recent)} }; TextButton({task { repo.preferences.save(settings.copy(recent="")) }}) {Text("清空最近搜索")} }
                     val visible=docs.filter { d -> !d.deleted && (folderFilter==null || if(folderFilter=="none") d.folder.isEmpty() else d.folder==folderFilter) && matches(d,query) }
                     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text("${visible.size} 篇",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        Text(if(selection.isEmpty()) "${visible.size} 篇" else "已选 ${selection.size} 篇",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        if(selection.isEmpty()) TextButton({visible.firstOrNull()?.let {selection=listOf(it.id)}} ,enabled=visible.isNotEmpty()) {Text("多选")}
+                        else {
+                            IconButton({selection=visible.map {it.id}}) {Icon(Icons.Default.SelectAll,"全选当前结果")}
+                            IconButton({moveTargets=selection.toList()}) {Icon(Icons.AutoMirrored.Filled.DriveFileMove,"批量移动到")}
+                            IconButton({selection=emptyList()}) {Icon(Icons.Default.Close,"取消多选")}
+                        }
                         IconButton({syncOpen=true}) {Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else if(operations.isNotEmpty()) Icons.Default.CloudUpload else Icons.Default.CloudDone,
                             "打开同步中心：${operations.size} 项待同步，${conflicts.size} 个冲突。"+(run?.status ?: "离线草稿可用；在设置连接服务器"),
                             tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
                     }
                     LazyColumn(Modifier.weight(1f),state=documentListState,contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=88.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(visible.isEmpty()) item { Text("没有匹配文档。可离线新建，连接后同步。",Modifier.padding(24.dp)) }
-                        items(visible,key={it.id}) { d -> Card(Modifier.fillMaxWidth().combinedClickable(onClick={selected=d.id; if(query.isNotBlank()) task { repo.preferences.save(settings.copy(recent=(listOf(query)+settings.recent.split('\n')).filter { it.isNotBlank() }.distinct().take(10).joinToString("\n"))) }; task {repo.load(d.id)}},onLongClick={menuDoc=d})) {
-                            Row(Modifier.padding(12.dp)) { Column(Modifier.weight(1f)) {
+                        items(visible,key={"document:${it.id}"}) { d -> Card(Modifier.fillMaxWidth().combinedClickable(onClick={if(selection.isNotEmpty()) toggleSelection(d.id) else {selected=d.id; if(query.isNotBlank()) task { repo.preferences.save(settings.copy(recent=(listOf(query)+settings.recent.split('\n')).filter { it.isNotBlank() }.distinct().take(10).joinToString("\n"))) }; task {repo.load(d.id)}}},onLongClick={toggleSelection(d.id)})) {
+                            Row(Modifier.padding(12.dp)) {
+                                if(selection.isNotEmpty()) Checkbox(d.id in selection,{toggleSelection(d.id)})
+                                Column(Modifier.weight(1f)) {
                                 Text(searchHighlight((if(d.pinned) "★ " else "")+d.name,query),fontWeight=FontWeight.SemiBold)
                                 Text(searchHighlight(d.summary.ifBlank { "空文档" },query),maxLines=2,style=MaterialTheme.typography.bodyMedium)
                                 Text(searchHighlight(JSONArray(d.tags).strings().joinToString(" ") { "#$it" },query),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
@@ -146,19 +178,20 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
         }
     }
     BackHandler(selected!=null) { selected=null }
+    BackHandler(selection.isNotEmpty() && moveTargets.isEmpty()) {selection=emptyList()}
     menuDoc?.takeIf { dialog.isEmpty() }?.let { d -> ModalBottomSheet(onDismissRequest={menuDoc=null}) {
         LazyColumn(Modifier.navigationBarsPadding()) {
             item { Column(Modifier.padding(16.dp)) {Text(d.name,style=MaterialTheme.typography.titleLarge,maxLines=3);Text(if(d.conflict) "存在冲突" else if(d.revision!=d.syncedRevision) "本地已保存 · 待同步" else "远端已同步",style=MaterialTheme.typography.labelMedium)} }
-            val actions=listOf("重命名",if(d.pinned) "取消置顶" else "置顶","编辑标签","移动文件夹","分享链接","历史版本","导出文档","系统分享正文","原文直链","删除文档")
+            val actions=listOf("重命名",if(d.pinned) "取消置顶" else "置顶","编辑标签","移动到","分享链接","历史版本","导出文档","系统分享正文","原文直链","删除文档")
             items(actions) { action ->
                 if(action in listOf("分享链接","删除文档")) HorizontalDivider()
-                val icon=when(action) {"重命名"->Icons.Default.Edit;"置顶","取消置顶"->Icons.Default.PushPin;"编辑标签"->Icons.Default.Label;"移动文件夹"->Icons.Default.Folder;"分享链接","系统分享正文"->Icons.Default.Share;"历史版本"->Icons.Default.History;"导出文档"->Icons.Default.Download;"原文直链"->Icons.Default.Link;else->Icons.Default.Delete}
+                val icon=when(action) {"重命名"->Icons.Default.Edit;"置顶","取消置顶"->Icons.Default.PushPin;"编辑标签"->Icons.Default.Label;"移动到"->Icons.Default.Folder;"分享链接","系统分享正文"->Icons.Default.Share;"历史版本"->Icons.Default.History;"导出文档"->Icons.Default.Download;"原文直链"->Icons.Default.Link;else->Icons.Default.Delete}
                 ListItem(headlineContent={Text(action,color=if(action=="删除文档") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},leadingContent={Icon(icon,null,tint=if(action=="删除文档") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).clickable {
                 when(action) {
                     "重命名" -> prompt(action,d.name)
                     "置顶","取消置顶" -> {task {repo.mutate(d.id) {it.copy(pinned=!it.pinned)}}; menuDoc=null}
                     "编辑标签" -> prompt(action,JSONArray(d.tags).strings().joinToString(","))
-                    "移动文件夹" -> dialog=action
+                    "移动到" -> {moveTargets=listOf(d.id);menuDoc=null}
                     "分享链接" -> prompt(action,"0")
                     "历史版本" -> dialog=action
                     "导出文档" -> dialog=action
@@ -173,14 +206,13 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档","重命名")) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
         Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()).imePadding()) {
             when(dialog) {
-                "移动文件夹" -> { TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder="")}}; dialog=""; menuDoc=null}) {Text("未分组")}; folders.filter {!it.deleted}.forEach { f -> TextButton({task {repo.mutate(menuDoc!!.id) {it.copy(folder=f.id)}}; dialog=""; menuDoc=null}) {Text(f.name)} } }
                 "删除文档" -> Text("确认删除？本地保留恢复副本；远端删除会注销相关分享。")
                 "删除文件夹" -> Text("确认删除文件夹？文档移回未分组。")
                 "删除标签" -> Text("从所有缓存文档移除此标签；各项独立排队同步。")
                 else -> { OutlinedTextField(input,{input=it},label={Text(if(dialog=="分享链接") "有效天数，0 为永久" else "名称或内容")}); if(dialog=="分享链接") { Row { Checkbox(input2=="force",{input2=if(it) "force" else ""}); Text("强制换链接（旧链接立即失效）") } }; if(dialog=="编辑标签") Text("逗号分隔。建议："+docs.flatMap {JSONArray(it.tags).strings()}.distinct().joinToString(", ")) }
             }
         }
-    },confirmButton={ if(dialog!="移动文件夹") TextButton({ val type=dialog; val value=input; val force=input2=="force"; val doc=menuDoc; dialog=""; menuDoc=null
+    },confirmButton={ TextButton({ val type=dialog; val value=input; val force=input2=="force"; val doc=menuDoc; dialog=""; menuDoc=null
         task { when(type) {
             "新建文档" -> selected=repo.create(value,folder=folderFilter?.takeUnless {it=="none"} ?: "")
             "新建文件夹" -> repo.createFolder(value)

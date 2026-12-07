@@ -2,14 +2,9 @@ package app.text2kv.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -20,18 +15,30 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-/** UI-only state: scrolling never recreates the field or changes its query/list state. */
+/**
+ * UI-only state: scrolling never recreates the field's query or the list position.
+ *
+ * The field reports its full height through [measure]; the emitted layout height is
+ * `heightPx - offsetPx`, so a fully folded state is a real zero-height row instead of a
+ * reserved strip. Once folded the host stops composing the field at all, which guarantees
+ * that neither an invisible input nor a leftover icon button can intercept list touches.
+ */
 @Stable
 class CollapsingSearchState internal constructor(private val listState: LazyListState) {
     var offsetPx by mutableFloatStateOf(0f)
         private set
     var heightPx by mutableFloatStateOf(0f)
         private set
-    private var heldOpen by mutableStateOf(false)
+    private var focusHeld by mutableStateOf(false)
+    private var imeHeld by mutableStateOf(false)
+    private val heldOpen: Boolean get() = focusHeld || imeHeld
+    /** One-shot request from the page toolbar: expand, then focus the field. */
+    internal var focusPending by mutableStateOf(false)
+        private set
     val collapsed: Boolean get() = heightPx > 0f && offsetPx >= heightPx
 
     internal fun measure(height: Int) {
@@ -39,18 +46,28 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
         offsetPx = offsetPx.coerceIn(0f, heightPx)
     }
     internal fun holdOpen(value: Boolean) {
-        heldOpen = value
-        if(value) expand()
+        focusHeld = value
+        if(heldOpen) expand()
+    }
+    /** Observed at the host so a fold cannot outlive a visible IME. */
+    internal fun holdIme(value: Boolean) {
+        imeHeld = value
+        if(heldOpen) expand()
     }
     fun expand() { offsetPx = 0f }
+    fun expandAndFocus() {
+        expand()
+        focusPending = true
+    }
+    internal fun consumeFocus() { focusPending = false }
 
     // Observe, rather than consume, drag deltas: the LazyColumn keeps its own scroll position.
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if(source == NestedScrollSource.UserInput) {
-                if(heldOpen || (!listState.canScrollBackward && available.y > 0f)) expand()
-                else offsetPx = (offsetPx - available.y).coerceIn(0f, heightPx)
-            }
+            if(source != NestedScrollSource.UserInput) return Offset.Zero
+            // Dragging down at the top always restores the field, folded or not.
+            if(heldOpen || (!listState.canScrollBackward && available.y > 0f)) expand()
+            else offsetPx = (offsetPx - available.y).coerceIn(0f, heightPx)
             return Offset.Zero
         }
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -60,18 +77,25 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun rememberCollapsingSearchState(listState: LazyListState): CollapsingSearchState {
     val state = remember(listState) { CollapsingSearchState(listState) }
     LaunchedEffect(listState, state) {
         snapshotFlow { listState.canScrollBackward }.collect { if(!it) state.expand() }
     }
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(state, imeVisible) { state.holdIme(imeVisible) }
     return state
 }
 
 /** Attach only to the list pane, never to the adjacent editor on wide screens. */
 fun Modifier.collapsingSearchScroll(state: CollapsingSearchState): Modifier = nestedScroll(state.connection)
 
+/**
+ * Height-safe collapsing field. While folded it composes nothing: no zero-height wrapper with a
+ * translated child that could still receive touches, and no per-frame animation.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CollapsingSearch(
@@ -81,31 +105,31 @@ fun CollapsingSearch(
     state: CollapsingSearchState,
     modifier: Modifier = Modifier
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val imeVisible = WindowInsets.isImeVisible
     val focusRequester = remember { FocusRequester() }
-    val currentImeVisible by rememberUpdatedState(imeVisible)
-    SideEffect { state.holdOpen(focused || imeVisible) }
-    // No animations, including on restore: reduced-motion settings need no special case.
-    Box(modifier.fillMaxWidth().heightIn(min=48.dp), contentAlignment=Alignment.TopEnd) {
-        Box(Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints.copy(minHeight=0))
-            state.measure(placeable.height)
-            val offset = state.offsetPx.roundToInt()
-            layout(placeable.width, (placeable.height-offset).coerceAtLeast(0)) {
-                placeable.placeRelative(0, -offset)
-            }
-        }.then(if(state.collapsed) Modifier.clearAndSetSemantics { } else Modifier)) {
-            OutlinedTextField(query, onQueryChange, label={ Text(label) }, singleLine=true,
-                modifier=Modifier.fillMaxWidth().padding(bottom=8.dp)
-                    .focusRequester(focusRequester).onFocusEvent {
-                        focused=it.isFocused
-                        state.holdOpen(it.isFocused || currentImeVisible)
-                    })
+    var focused by remember { mutableStateOf(false) }
+    SideEffect { state.holdOpen(focused) }
+    LaunchedEffect(state.focusPending, state.collapsed) {
+        if(state.focusPending && !state.collapsed) {
+            state.consumeFocus()
+            focusRequester.requestFocus()
         }
-        if(state.collapsed) IconButton(
-            onClick={ state.expand(); focusRequester.requestFocus() },
-            modifier=Modifier.size(48.dp)
-        ) { Icon(Icons.Default.Search, "展开搜索") }
+    }
+    // Folded: emit no layout at all so the following list moves up by the full field height.
+    if(state.collapsed) return
+    // No animations, including on restore: reduced-motion settings need no special case.
+    Box(modifier.fillMaxWidth().testTag("collapsing-search").clipToBounds().layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints.copy(minHeight=0))
+        state.measure(placeable.height)
+        val offset = state.offsetPx.roundToInt()
+        layout(placeable.width, (placeable.height-offset).coerceAtLeast(0)) {
+            placeable.placeRelative(0, -offset)
+        }
+    }) {
+        OutlinedTextField(query, onQueryChange, label={ Text(label) }, singleLine=true,
+            modifier=Modifier.fillMaxWidth().padding(bottom=8.dp)
+                .focusRequester(focusRequester).onFocusEvent {
+                    focused = it.isFocused
+                    state.holdOpen(it.isFocused)
+                })
     }
 }

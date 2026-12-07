@@ -42,6 +42,53 @@ class RepositorySyncTest {
     }
     private suspend fun sync() {repo.preferences.timing("test",SyncTiming());repo.sync(manual=true,uploadOnly=true)}
     private suspend fun current()=db.store().doc("d")!!
+    @Test fun batchMoveQueuesEveryDocumentAndPreservesBodyAndBaseline()=runBlocking {
+        val first=seed()
+        val second=first.copy(id="second",name="second",remoteKey="second",content="second body")
+        db.store().put(second)
+        val folder=repo.createFolder("分类")
+        assertEquals(2,repo.moveDocuments("test",setOf(first.id,second.id),folder))
+        for(id in listOf(first.id,second.id)) {
+            val next=db.store().doc(id)!!
+            assertEquals(folder,next.folder);assertEquals(3,next.revision)
+            assertEquals(meta.toString(),next.baseMetadata)
+            assertEquals(3,db.store().operations("test").single {it.id=="doc:$id"}.revision)
+        }
+        assertEquals("base",current().content)
+        assertEquals("second body",db.store().doc("second")!!.content)
+        assertEquals(0,repo.moveDocuments("test",setOf(first.id,second.id),folder))
+        assertEquals(3,current().revision)
+    }
+    @Test fun invalidBatchTargetDoesNotPartiallyMoveDocuments()=runBlocking {
+        seed()
+        val folder=repo.createFolder("分类")
+        try {repo.moveDocuments("test",setOf("d","missing"),folder);fail("Expected missing document")}
+        catch(_:IllegalStateException) {}
+        assertEquals("",current().folder);assertEquals(2,current().revision)
+        try {repo.moveDocuments("test",setOf("d"),"missing-folder");fail("Expected missing destination")}
+        catch(_:IllegalArgumentException) {}
+        assertEquals("",current().folder);assertEquals(2,current().revision)
+    }
+    @Test fun moveLoadsDirectoryOnlyBodyBeforeQueuingAndCanUngroup()=runBlocking {
+        val d=seed(remote="remote body",timestamp=20)
+        db.store().put(d.copy(loaded=false,content="",baseContent=""))
+        val folder=repo.createFolder("分类")
+        repo.moveDocuments("test",setOf("d"),folder)
+        assertTrue(current().loaded);assertEquals("remote body",current().content)
+        assertEquals("remote body",current().baseContent)
+        repo.moveDocuments("test",setOf("d"),"")
+        assertEquals("",current().folder);assertEquals("remote body",current().content)
+    }
+    @Test fun moveRejectsForeignAccountAndDuplicateCategory()=runBlocking {
+        seed()
+        try {repo.moveDocuments("other",setOf("d"),"");fail("Expected account guard")}
+        catch(_:IllegalStateException) {}
+        repo.createFolder("分类")
+        try {repo.createFolder(" 分类 ");fail("Expected duplicate category")}
+        catch(_:IllegalArgumentException) {}
+        assertEquals(1,db.store().folders("test").size)
+        assertEquals(2,current().revision)
+    }
     @Test fun equalLocalRemoteConvergesWithoutWrite()=runBlocking {
         seed("same",remote="same",timestamp=20);sync()
         assertEquals(0,fake.saves);assertEquals(20,current().baseTimestamp);assertEquals(2,current().syncedRevision)

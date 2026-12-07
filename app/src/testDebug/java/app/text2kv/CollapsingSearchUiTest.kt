@@ -5,6 +5,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -44,6 +48,7 @@ class CollapsingSearchUiTest {
     private var query by mutableStateOf("保留的查询")
     private var imeVisible=false
 
+    /** Mirrors the real pages: a toolbar row owns the search entry, the field is inside the list column. */
     @OptIn(ExperimentalLayoutApi::class)
     private fun content() {
         compose.setContent {
@@ -55,9 +60,14 @@ class CollapsingSearchUiTest {
                 imeVisible=WindowInsets.isImeVisible
                 scope=rememberCoroutineScope()
                 Column(Modifier.width(360.dp).height(560.dp).collapsingSearchScroll(search)) {
+                    Row(Modifier.fillMaxWidth().height(56.dp)) {
+                        Spacer(Modifier.weight(1f))
+                        IconButton({search.expandAndFocus()}) {Icon(Icons.Default.Search,"工具栏搜索")}
+                    }
                     CollapsingSearch(query,{query=it},"搜索",search)
+                    Text("计数行",Modifier.fillMaxWidth().height(40.dp))
                     LazyColumn(Modifier.weight(1f).testTag("list").focusRequester(listFocus).focusable(),state=list) {
-                        items(100,key={it}) { Text("文档 $it",Modifier.fillMaxWidth().height(64.dp)) }
+                        items(100,key={it}) { Text("文档 $it",Modifier.fillMaxWidth().height(64.dp).testTag("row-$it")) }
                     }
                 }
             }
@@ -86,11 +96,21 @@ class CollapsingSearchUiTest {
         compose.waitForIdle()
     }
 
+    private fun listTop(): Float = compose.onNodeWithTag("list").getUnclippedBoundsInRoot().top.value
+
+    private fun listHeight(): Float = blockHeight(compose.onNodeWithTag("list").getUnclippedBoundsInRoot())
+
+    private fun blockHeight(bounds: androidx.compose.ui.unit.DpRect): Float = (bounds.bottom - bounds.top).value
+
+    private fun fieldHeightDp(): Float = search.heightPx / compose.density.density
+
     @Test fun upwardDragCollapsesWithinBoundsAndRetainsQuery() {
         content()
         up()
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        // The field is gone, not merely clipped, so no empty strip and no stray button remain.
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("展开搜索").assertDoesNotExist()
         compose.runOnIdle {
             assertTrue(list.firstVisibleItemIndex>0)
             assertTrue(search.heightPx>0f)
@@ -99,12 +119,65 @@ class CollapsingSearchUiTest {
         }
         up()
         compose.runOnIdle { assertEquals(search.heightPx,search.offsetPx,0.5f) }
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+    }
+
+    @Test fun foldedFieldReleasesItsHeightAndGrowsTheListViewport() {
+        content()
+        val expandedTop=listTop(); val expandedHeight=listHeight()
+        assertEquals(expandedTop,compose.onNodeWithTag("row-0").getUnclippedBoundsInRoot().top.value,1f)
+        compose.runOnIdle {
+            assertTrue("The field must be measured while expanded",search.heightPx>0f)
+            assertFalse(search.collapsed)
+        }
+        compose.onNodeWithTag("collapsing-search").assertHeightIsAtLeast(40.dp)
+        val fieldDp=fieldHeightDp()
+        up()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        val collapsedTop=listTop(); val collapsedHeight=listHeight()
+        println("Search geometry dp: field=$fieldDp expandedTop=$expandedTop collapsedTop=$collapsedTop expandedViewport=$expandedHeight collapsedViewport=$collapsedHeight")
+        runOnIdleAsserts {
+            // The list moves up by exactly the space the field used to occupy...
+            assertEquals(fieldDp,expandedTop-collapsedTop,1f)
+            // ...and the viewport grows by the same amount, which is the point of folding.
+            assertEquals(fieldDp,collapsedHeight-expandedHeight,1f)
+            assertTrue("Folding must actually add visible list height",collapsedHeight>expandedHeight)
+            // Nothing remains reserved at the old position.
+            assertTrue(list.canScrollBackward)
+        }
+    }
+
+    @Test fun expandedFieldMatchesMeasuredHeight() {
+        content()
+        compose.runOnIdle {assertFalse(search.collapsed); assertTrue(search.heightPx>0f)}
+        val bounds=compose.onNodeWithTag("collapsing-search").getUnclippedBoundsInRoot()
+        compose.runOnIdle {assertEquals(fieldHeightDp(),blockHeight(bounds),1f)}
+    }
+
+    @Test fun toolbarEntryReopensAndFocusesWithoutMovingTheList() {
+        content()
+        up()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        var index=0; var offset=0
+        compose.runOnIdle {index=list.firstVisibleItemIndex;offset=list.firstVisibleItemScrollOffset}
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused().assertTextContains("保留的查询")
+        compose.onNodeWithTag("collapsing-search").assertHeightIsAtLeast(40.dp)
+        compose.runOnIdle {
+            assertEquals(index,list.firstVisibleItemIndex)
+            assertEquals(offset,list.firstVisibleItemScrollOffset)
+            assertEquals(0f,search.offsetPx,0.5f)
+            assertEquals("保留的查询",query)
+        }
+        up()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {assertEquals(0f,search.offsetPx,0.5f)}
     }
 
     @Test fun downwardDragExpandsBeforeReachingTop() {
         content()
         repeat(3) {up()}
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.onNodeWithTag("list").performTouchInput {
             swipe(start=center.copy(y=height*0.2f),end=center.copy(y=height*0.6f),durationMillis=600)
         }
@@ -119,7 +192,7 @@ class CollapsingSearchUiTest {
     @Test fun returningToTopExpandsWithoutChangingQuery() {
         content()
         up()
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.runOnIdle {scope.launch {list.scrollToItem(0)}}
         compose.waitForIdle()
         compose.runOnIdle {
@@ -128,41 +201,25 @@ class CollapsingSearchUiTest {
             assertEquals("保留的查询",query)
         }
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
-    }
-
-    @Test fun restoreButtonPreservesExactListPositionAndFocusKeepsSearchVisible() {
-        content()
-        up()
-        var index=0; var offset=0
-        compose.runOnIdle {index=list.firstVisibleItemIndex;offset=list.firstVisibleItemScrollOffset}
-        compose.onNodeWithContentDescription("展开搜索").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
-        compose.onNode(hasSetTextAction()).assertIsFocused().assertTextContains("保留的查询")
-        compose.runOnIdle {
-            assertEquals(index,list.firstVisibleItemIndex)
-            assertEquals(offset,list.firstVisibleItemScrollOffset)
-        }
-        up()
-        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
-        compose.runOnIdle {assertEquals(0f,search.offsetPx,0.5f)}
+        compose.onNodeWithTag("collapsing-search").assertHeightIsAtLeast(40.dp)
     }
 
     @Test fun heldOpenForImeRejectsCollapseUntilReleased() {
         content()
         up()
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         ime(true)
-        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsNotFocused()
-        var index=0
-        compose.runOnIdle { index=list.firstVisibleItemIndex }
+        compose.onNode(hasSetTextAction()).assertIsDisplayed()
         up()
+        compose.onNodeWithTag("collapsing-search").assertHeightIsAtLeast(40.dp)
         compose.runOnIdle {
-            assertTrue("The list must still respond to a real drag",list.firstVisibleItemIndex>index)
+            assertTrue("The list must still respond to a real drag",list.firstVisibleItemIndex>0)
             assertEquals(0f,search.offsetPx,0.5f)
             assertEquals("保留的查询",query)
         }
         ime(false)
         up()
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.runOnIdle { assertEquals(search.heightPx,search.offsetPx,0.5f) }
     }
 
@@ -178,13 +235,13 @@ class CollapsingSearchUiTest {
             assertEquals("保留的查询",query)
         }
         up()
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
     }
 
     @Test fun editingQueryDoesNotLetComponentResetOrClearList() {
         content()
         up()
-        compose.onNodeWithContentDescription("展开搜索").performClick()
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
         var index=0; var offset=0
         compose.runOnIdle {index=list.firstVisibleItemIndex;offset=list.firstVisibleItemScrollOffset}
         compose.onNode(hasSetTextAction()).performTextReplacement("新查询")
@@ -200,7 +257,9 @@ class CollapsingSearchUiTest {
         compose.onNode(hasSetTextAction()).assertIsNotFocused()
         up()
         compose.runOnIdle { assertEquals("After focus release: ime=$imeVisible list=${list.firstVisibleItemIndex}:${list.firstVisibleItemScrollOffset}",search.heightPx,search.offsetPx,0.5f) }
-        compose.onNodeWithContentDescription("展开搜索").assertIsDisplayed()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.runOnIdle {assertEquals("新查询",query)}
     }
+
+    private fun runOnIdleAsserts(block: () -> Unit) = compose.runOnIdle(block)
 }

@@ -1,8 +1,8 @@
 # 正式签名与本地发布
 
-## v1.0.3 / versionCode 4
+## v1.0.4 / versionCode 5
 
-本次继续使用既有正式证书，发布目标为 liuzifi/txt2kv 的 main、v1.0.3 tag 和 latest Release。起点 main 为 e5b8e95af00be695ebc70bce19cc938eae6eea70，普通快进提交，不 force 或改写历史；不修改生产 Worker。先完成本地完整测试、两变体 lint 与正式签名，再核对普通/正式 CI，实际公开下载全部资产验签。结果与哈希分别记录于 [VERIFICATION.md](VERIFICATION.md)，不混用本地与远程产物。
+本次继续使用既有正式证书，发布目标为 liuzifi/txt2kv 的 main、v1.0.4 tag 和 latest Release。起点 main 为 0ff4021549a3cc5ad4be350dfee428bf28623462，普通快进提交，不 force 或改写历史；不修改生产 Worker。先完成本地完整测试、两变体 lint 与正式签名，再核对普通/正式 CI，实际公开下载全部资产验签。结果与哈希分别记录于 [VERIFICATION.md](VERIFICATION.md)，不混用本地与远程产物。
 
 ## 当前签名
 

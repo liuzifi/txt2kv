@@ -73,9 +73,45 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
     private suspend fun markUncertain(op: PendingOperation) {
         db.withTransaction {store.operations(op.account).find {it.id==op.id}?.let {store.put(it.copy(uncertain=true))}}
     }
-    suspend fun createFolder(name: String) {
-        require(name.isNotBlank()); val f = Folder(account = settings().account, name = name.trim())
-        db.withTransaction { store.put(f); store.put(PendingOperation("folder:${f.id}",f.account,f.id,"folder",1)) }; enqueue()
+    suspend fun createFolder(name: String): String {
+        require(name.isNotBlank()) { "请输入分类名称" }
+        val f = Folder(account = settings().account, name = name.trim())
+        db.withTransaction {
+            require(store.folders(f.account).none { !it.deleted && it.name.equals(f.name, true) }) { "分类名称已存在" }
+            store.put(f); store.put(PendingOperation("folder:${f.id}",f.account,f.id,"folder",1))
+        }
+        enqueue()
+        return f.id
+    }
+    /** Capture targets before launching; one transaction either queues every move or none. */
+    suspend fun moveDocuments(account: String, ids: Set<String>, folder: String): Int {
+        require(ids.isNotEmpty()) { "请选择文档" }
+        check(settings().account == account) { "账户已切换，请重新选择文档" }
+        // Metadata changes must not treat an uncached body as an empty authoritative body.
+        for(id in ids) {
+            check(settings().account == account) { "账户已切换，请重新选择文档" }
+            val d = store.doc(id) ?: error("文档已不存在，请重新选择")
+            check(d.account == account && !d.deleted) { "文档已改变，请重新选择" }
+            if(!d.loaded) load(id)
+        }
+        var changed = 0
+        db.withTransaction {
+            check(settings().account == account) { "账户已切换，请重新选择文档" }
+            require(folder.isEmpty() || store.folders(account).any { it.id == folder && !it.deleted }) { "目标分类已不存在" }
+            val targets = ids.map { id ->
+                val d = store.doc(id) ?: error("文档已不存在，请重新选择")
+                check(d.account == account && !d.deleted && d.loaded) { "文档未就绪，请重新选择" }
+                d
+            }
+            for(d in targets.filter { it.folder != folder }) {
+                val baseline = if(d.baseMetadata == "{}" && d.remoteKey != null)
+                    json("pinned" to d.pinned,"tags" to JSONArray(d.tags),"folderId" to remoteFolderId(d)).toString() else d.baseMetadata
+                val next = d.copy(folder=folder,revision=d.revision+1,updatedAt=System.currentTimeMillis(),baseMetadata=baseline)
+                store.put(next); queue(next); changed++
+            }
+        }
+        if(changed > 0) enqueue()
+        return changed
     }
     suspend fun changeFolder(f: Folder, name: String = f.name, delete: Boolean = false) {
         require(name.isNotBlank())

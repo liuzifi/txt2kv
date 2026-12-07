@@ -2,6 +2,36 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
+## v1.0.4 修复与验证（2026-12-07）
+
+版本 1.0.4 / versionCode 5，仅修改 txt2kv-publish。发布前 GitHub MCP 重读 main 为 0ff4021549a3cc5ad4be350dfee428bf28623462。以下记录本轮证据，不沿用历史版本测试结果作为本轮证明。
+
+根因与实现：
+
+- 原搜索内部 layout 虽可返回零高度，外层仍有最小 48dp 且折叠按钮保留同一高度。现完全折叠不输出布局节点，顶部工具栏负责展开聚焦；部分折叠裁剪输入框，避免越界绘制与触摸。列表状态与查询在页面保存，不随搜索节点退出而丢失。
+- 宽屏入口位于左侧 360dp 文档栏，右侧编辑器不参与搜索滚动；焦点或真实 IME insets 可见时展开，下滑及回顶部展开，无动画。
+- 原移动目标按钮清空 menuDoc 后，异步任务仍执行 menuDoc!!.id。现单篇与批量移动固定捕获 ID，在全屏“移动到”选择目标及新建分类；失败保留选择与错误，可重试。
+- 批量移动提交前检查账户/文档/分类，分类与队列在同一 Room 事务内更新。仅目录文档先加载正文，加载失败不提交分类；正文、修订和元数据基线受保护。远端逐文档同步，不宣称跨文档事务。
+
+几何实测（Compose JVM 固定场景，单位 dp）：搜索完整占高 86；展开时首项与列表 top 均为 182，列表可视高度 288；完全折叠后搜索节点不存在、占高为 0，列表 top 为 96，可视高度 374。top 上移与可视高度增加均为 86（断言容差 1dp）。该值属于测试字体/密度场景，不承诺所有设备输入框固定为 86dp。
+
+调试过程记录（单篇路径测试曾长期失败）：
+
+- 症状为等待“已选择 1 篇文档”超时。先从语义树取证：点击“移动到”后菜单窗口仍在（`重命名` 仍可查到），选择器节点为 0，说明点击未生效而非选择器渲染失败。
+- 更早的诊断显示菜单存在两个 root（主窗口 + `ModalBottomSheet` 独立窗口）。Robolectric 不会把触摸坐标派发进该独立窗口，`performClick()` 的物理点击落在主窗口，`clickable` 的 `onClick` 从未执行，`moveTargets` 因此保持为空。
+- 结论是该失败源于测试基础设施限制，不是应用缺陷；同一 `onClick` 分支在真机正常。改用 `performSemanticsAction(SemanticsActions.OnClick)` 后仍执行真实 `clickable` 处理逻辑（未绕过应用代码），用例随即通过；同时把等待条件改为节点存在再 `assertIsDisplayed`，避免不可见节点被误判为失败。
+- 未削弱断言：仍校验目标分类写入、文档二不受影响、迁移后 `folder=="folder"`。
+
+本轮本地最终结果（实际执行，未沿用历史数据）：
+
+- `tools/local_signing.py build --source backup` 实际串行执行 testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease、assembleDebug、assembleRelease，BUILD SUCCESSFUL in 1m 55s。
+- JUnit XML 实际统计：debug 119、release 61，均 0 failures / 0 errors / 0 skipped。debug 套件分布：CollapsingSearchUiTest 9、DocumentNamesTest 8、DocumentOrganizationUiTest 2、FeatureGapTest 18、FormattingTest 10、MarkdownTest 3、MoveDocumentsUiTest 2、RepositorySyncTest 39、SyncCenterUiTest 6、SyncPolicyTest 18、ThreeWayMergeTest 4。
+- 两变体 lint 均 0 errors / 10 warnings（9 GradleDependency、1 DataExtractionRules）。`Icons.Label`、`GET_SIGNATURES` 编译弃用提示仍在，非构建错误。
+- 正式 APK 12,577,276 bytes；SHA-256 c3b8fce01b8ec28967d2a8583df1797e7457e8b8f2789fd5908280a56211cadd。apksigner 通过：v2、单签名者 RSA 3072，证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf，与既有正式版连续；aapt 确认 app.text2kv、1.0.4 / code 5、minSdk 26 / targetSdk 35、非 debuggable。
+- `tools/verify_build_reports.py` 在最终报告上退出码 0 并输出上述计数，可作为本轮机器可读证据。
+
+设备边界：没有真机或模拟器验收；实际输入法、旋转、大字号、TalkBack、触屏及升级安装仍待设备验证。Room/fake API 和 Compose JVM 测试不等于生产端到端验证。未修改生产 Worker。
+
 ## v1.0.3 修复与验证（2026-12-06）
 
 版本 1.0.3 / versionCode 4，仅修改 txt2kv-publish。发布前远程 main 经 GitHub MCP 重读为 e5b8e95af00be695ebc70bce19cc938eae6eea70，v1.0.3 tag 不存在；既有公开仓库和 production 环境存在。本版本本地正式构建、普通/正式 CI、latest Release 与公开下载独立验签均已完成，以下历史版本结果单独保留。

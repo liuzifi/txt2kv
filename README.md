@@ -1,4 +1,4 @@
-[下载最新正式版](https://github.com/liuzifi/txt2kv/releases/latest) · **v1.0.4 / versionCode 5** · Kotlin / Compose / Android 8+
+[下载最新正式版](https://github.com/liuzifi/txt2kv/releases/latest) · **v1.0.5 / versionCode 6** · Kotlin / Compose / Android 8+
 
 # TEXT2KV Android
 

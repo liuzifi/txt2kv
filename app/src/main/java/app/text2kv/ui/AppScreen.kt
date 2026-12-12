@@ -4,6 +4,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -37,8 +43,18 @@ import app.text2kv.SyncWorker
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
+    key(settings.account) { AccountAppScreen(repo,settings,dark) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+private fun AccountAppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     val scope=rememberCoroutineScope(); val context=LocalContext.current
     val snack=remember { SnackbarHostState() }
+    val focusManager=LocalFocusManager.current
+    val keyboard=LocalSoftwareKeyboardController.current
+    fun releaseInput() { focusManager.clearFocus(); keyboard?.hide() }
+    var creating by remember { mutableStateOf(false) }
     fun task(action: suspend () -> Unit) { scope.launch { try { action() } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(e: Exception) { snack.showSnackbar(e.message ?: "操作失败；本地内容已保留") } } }
     val storedDocs by remember(settings.account) { repo.store.observeDocs(settings.account) }.collectAsStateWithLifecycle(emptyList())
     val docs=remember(storedDocs) {storedDocs.map {it.copy(initials=Repository.initials(it.name)+" "+Repository.initials(it.summary))}}
@@ -52,24 +68,82 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
     var query by rememberSaveable { mutableStateOf("") }; var folderFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val documentListState=rememberLazyListState()
     val searchState=rememberCollapsingSearchState(documentListState)
-    val documentFilter=query.trim().lowercase(java.util.Locale.ROOT).split(Regex("\\s+")).filter {it.isNotBlank()}.toSet()
-    var previousDocumentFilter by remember {mutableStateOf(documentFilter to folderFilter)}
-    LaunchedEffect(documentFilter,folderFilter) {
-        val filter=documentFilter to folderFilter
-        if(filter!=previousDocumentFilter) {documentListState.scrollToItem(0);searchState.expand();previousDocumentFilter=filter}
-    }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var batchBusy by remember { mutableStateOf(false) }
+    var batchDialog by remember { mutableStateOf("") }
+    var batchTargets by remember { mutableStateOf(listOf<String>()) }
+    var batchError by remember { mutableStateOf("") }
     var selection by rememberSaveable(settings.account) { mutableStateOf(listOf<String>()) }
+    var previousDocumentFilter by remember {mutableStateOf(query to folderFilter)}
+    LaunchedEffect(query,folderFilter) {
+        val filter=query to folderFilter
+        if(filter!=previousDocumentFilter) {
+            val hadSelection=selection.isNotEmpty()
+            selection=emptyList(); batchDialog=""; batchTargets=emptyList()
+            documentListState.scrollToItem(0);searchState.expand();previousDocumentFilter=filter
+            if(selectionMode && hadSelection) snack.showSnackbar("搜索或分类已改变，已清空选择")
+        }
+    }
     var moveTargets by rememberSaveable(settings.account) { mutableStateOf(listOf<String>()) }
-    fun toggleSelection(id: String) { selection=if(id in selection) selection-id else selection+id }
+    fun toggleSelection(id: String) { if(!batchBusy) {selectionMode=true; selection=if(id in selection) selection-id else selection+id} }
     LaunchedEffect(storedDocs) { selection=selection.filter {id->storedDocs.any {it.id==id && !it.deleted}} }
     var menuDoc by remember { mutableStateOf<Document?>(null) }; var dialog by remember { mutableStateOf("") }
     var input by remember { mutableStateOf("") }; var input2 by remember { mutableStateOf("") }
     var targetFolder by remember { mutableStateOf<Folder?>(null) }; var targetTag by remember { mutableStateOf("") }
     var syncOpen by remember { mutableStateOf(false) }; var conflict by remember { mutableStateOf<SyncConflict?>(null) }
     var merge by remember { mutableStateOf("") }; var qr by remember { mutableStateOf<String?>(null) }
-    fun prompt(type: String,value: String="") { dialog=type; input=value; input2="" }
+    fun prompt(type: String,value: String="") { releaseInput(); dialog=type; input=value; input2="" }
+    fun dismissDialog() { releaseInput(); dialog=""; menuDoc=null }
     fun notify(value: String) { task { snack.showSnackbar(value) } }
     fun shareText(value: String) { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type="text/plain"; putExtra(Intent.EXTRA_TEXT,value) },"分享")) }
+    var exportTargets by rememberSaveable { mutableStateOf(listOf<String>()) }
+    LaunchedEffect(exportTargets) { if(exportTargets.isNotEmpty()) batchBusy=true }
+    val exportLauncher=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val ids=exportTargets.toSet(); val account=settings.account
+        exportTargets=emptyList()
+        if(uri==null || ids.isEmpty()) batchBusy=false
+        else scope.launch {
+            try {
+                val content=repo.exportDocuments(account,ids)
+                check(repo.settings().account==account) {"账户已切换，本次未导出"}
+                withContext(Dispatchers.IO) {
+                    val stream=context.contentResolver.openOutputStream(uri,"wt") ?: error("无法打开目标文件")
+                    stream.bufferedWriter(Charsets.UTF_8).use {it.write(content)}
+                }
+                selection=selection.filterNot {it in ids}
+                notify("已导出 ${ids.size} 篇文档")
+            } catch(e: kotlinx.coroutines.CancellationException) {throw e}
+            catch(e: Exception) {batchError=(e.message ?: "导出失败")+"；选择已保留，请重试。目标文件可能为空或不完整，请勿作为有效备份。";notify(batchError)}
+            finally {batchBusy=false}
+        }
+    }
+    fun startBatch(kind: String) {
+        if(batchBusy || selection.isEmpty()) return
+        releaseInput(); batchError=""; batchTargets=selection.toList()
+        if(kind=="导出所选 JSON") {
+            exportTargets=batchTargets; batchBusy=true
+            try {exportLauncher.launch("text2kv-selected.json")}
+            catch(e: Exception) {batchBusy=false;exportTargets=emptyList();notify(e.message ?: "无法打开文件选择器")}
+        } else batchDialog=kind
+    }
+    if(batchDialog.isNotEmpty()) BatchActionDialog(batchDialog,batchTargets.map {id->docs.find {it.id==id}?.name ?: id},batchBusy,
+        onDismiss={batchDialog=""},onConfirm={action->
+            if(!batchBusy) {
+                val ids=batchTargets.toSet(); val account=settings.account
+                batchBusy=true
+                scope.launch {
+                    try {
+                        val result=repo.batchDocuments(account,ids,action) {id,success->if(success) selection=selection-id}
+                        batchDialog=""
+                        batchError=result.failures.entries.joinToString("；") {(id,error)->(docs.find {it.id==id}?.name ?: id)+"："+error}
+                        notify("已完成 ${result.succeeded.size} 篇；失败 ${result.failures.size} 篇"+
+                            result.failures.entries.take(3).joinToString(prefix=if(result.failures.isEmpty()) "" else "：",separator="；") {(id,error)->(docs.find {it.id==id}?.name ?: id)+"："+error})
+                    } catch(e: kotlinx.coroutines.CancellationException) {throw e}
+                    catch(e: Exception) {notify(e.message ?: "操作失败，请重试")}
+                    finally {batchBusy=false}
+                }
+            }
+        })
     if(moveTargets.isNotEmpty()) {
         val ids=moveTargets.toSet()
         val account=settings.account
@@ -87,9 +161,26 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
             if(tab==0) IconButton({ searchState.expandAndFocus() }) { Icon(Icons.Default.Search,"搜索文档") }
             IconButton(onClick={ syncOpen=true }) { Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else Icons.Default.Sync,"同步中心：${operations.size} 项待处理，${conflicts.size} 个冲突",tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
         })
-    },bottomBar={ if(selected==null || wide) NavigationBar {
-        listOf("文档" to Icons.Default.Description,"分类" to Icons.Default.Folder,"分享" to Icons.Default.Share,"设置" to Icons.Default.Settings).forEachIndexed { i,(name,icon) -> NavigationBarItem(selected=tab==i,onClick={selected=null;tab=i},icon={Icon(icon,name)},label={Text(name)}) }
-    } },floatingActionButton={ if(selected==null && tab==0) FloatingActionButton(onClick={ if(settings.naming=="auto") task { selected=repo.create("文档-"+java.util.UUID.randomUUID().toString().take(8),folder=folderFilter?.takeUnless { it=="none" } ?: "") } else prompt("新建文档") }) { Icon(Icons.Default.Add,"新建文档") } }) { padding ->
+    },bottomBar={ if(selectionMode && tab==0) BatchActionsBar(selection.isNotEmpty() && !batchBusy,batchBusy,
+        onMove={moveTargets=selection.toList()},onAction={startBatch(it)})
+    else if(selected==null || wide) NavigationBar(containerColor=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
+        val itemColors=NavigationBarItemDefaults.colors(
+            indicatorColor=MaterialTheme.colorScheme.surface,
+            selectedIconColor=MaterialTheme.colorScheme.primary,
+            selectedTextColor=MaterialTheme.colorScheme.primary,
+            unselectedIconColor=MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor=MaterialTheme.colorScheme.onSurfaceVariant)
+        listOf("文档" to Icons.Default.Description,"分类" to Icons.Default.Folder,"分享" to Icons.Default.Share,"设置" to Icons.Default.Settings).forEachIndexed { i,(name,icon) -> NavigationBarItem(selected=tab==i,onClick={if(tab!=i) {releaseInput();selected=null;tab=i}},icon={Icon(icon,name)},label={Text(name,fontWeight=if(tab==i) FontWeight.SemiBold else FontWeight.Normal)},colors=itemColors) }
+    } },floatingActionButton={ if(selected==null && tab==0 && !selectionMode) FloatingActionButton(onClick={
+        if(!creating) {
+            releaseInput()
+            if(settings.naming=="auto") {
+                creating=true
+                val destination=folderFilter?.takeUnless {it=="none"} ?: ""
+                task {try {selected=repo.create("文档-"+java.util.UUID.randomUUID().toString().take(8),folder=destination)} finally {creating=false}}
+            } else prompt("新建文档")
+        }
+    }) { if(creating) CircularProgressIndicator(Modifier.size(24.dp),strokeWidth=2.dp) else Icon(Icons.Default.Add,"新建文档") } }) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             if(selected!=null && !(wide && tab==0)) {
                 val doc=docs.find { it.id==selected }
@@ -101,31 +192,32 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                         IconButton({searchState.expandAndFocus()}) {Icon(Icons.Default.Search,"搜索文档")}
                         IconButton({syncOpen=true}) {Icon(Icons.Default.Sync,"同步中心")}
                     })
-                    CollapsingSearch(query,{query=it},"搜索标题、正文、拼音首字母；tag:标签",searchState,Modifier.padding(horizontal=16.dp))
+                    CollapsingSearch(query,{if(!batchBusy) query=it},"搜索标题、正文、拼音首字母；tag:标签",searchState,Modifier.padding(horizontal=16.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=12.dp)) {
-                        FilterChip(folderFilter==null,{folderFilter=null},label={Text("全部")})
-                        Spacer(Modifier.width(8.dp)); FilterChip(folderFilter=="none",{folderFilter="none"},label={Text("未分组")})
-                        folders.filter { !it.deleted }.forEach { f -> Spacer(Modifier.width(8.dp)); FilterChip(folderFilter==f.id,{folderFilter=f.id},label={Text(f.name)}) }
+                        FilterChip(folderFilter==null,{folderFilter=null},label={Text("全部")},enabled=!batchBusy)
+                        Spacer(Modifier.width(8.dp)); FilterChip(folderFilter=="none",{folderFilter="none"},label={Text("未分组")},enabled=!batchBusy)
+                        folders.filter { !it.deleted }.forEach { f -> Spacer(Modifier.width(8.dp)); FilterChip(folderFilter==f.id,{folderFilter=f.id},label={Text(f.name)},enabled=!batchBusy) }
                     }
-                    if(query.isBlank() && settings.recent.isNotBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) { settings.recent.split('\n').filter { it.isNotBlank() }.forEach { recent -> TextButton({query=recent}) {Text(recent)} }; TextButton({task { repo.preferences.save(settings.copy(recent="")) }}) {Text("清空最近搜索")} }
+                    if(query.isBlank() && settings.recent.isNotBlank()) Row(Modifier.horizontalScroll(rememberScrollState())) { settings.recent.split('\n').filter { it.isNotBlank() }.forEach { recent -> TextButton({query=recent},enabled=!batchBusy) {Text(recent)} }; TextButton({task { repo.preferences.save(settings.copy(recent="")) }},enabled=!batchBusy) {Text("清空最近搜索")} }
                     val visible=docs.filter { d -> !d.deleted && (folderFilter==null || if(folderFilter=="none") d.folder.isEmpty() else d.folder==folderFilter) && matches(d,query) }
                     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Text(if(selection.isEmpty()) "${visible.size} 篇" else "已选 ${selection.size} 篇",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
-                        if(selection.isEmpty()) TextButton({visible.firstOrNull()?.let {selection=listOf(it.id)}} ,enabled=visible.isNotEmpty()) {Text("多选")}
+                        Text(if(!selectionMode) "${visible.size} 篇" else "已选 ${selection.size} 篇",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                        if(!selectionMode) TextButton({selectionMode=true;selection=emptyList();selected=null}) {Text("多选")}
                         else {
-                            IconButton({selection=visible.map {it.id}}) {Icon(Icons.Default.SelectAll,"全选当前结果")}
-                            IconButton({moveTargets=selection.toList()}) {Icon(Icons.AutoMirrored.Filled.DriveFileMove,"批量移动到")}
-                            IconButton({selection=emptyList()}) {Icon(Icons.Default.Close,"取消多选")}
+                            IconButton({selection=visible.map {it.id}},enabled=!batchBusy) {Icon(Icons.Default.SelectAll,"全选当前结果")}
+                            IconButton({selection=emptyList()},enabled=!batchBusy) {Icon(Icons.Default.Deselect,"清空选择")}
+                            IconButton({selection=emptyList();selectionMode=false},enabled=!batchBusy) {Icon(Icons.Default.Close,"取消多选")}
                         }
                         IconButton({syncOpen=true}) {Icon(if(conflicts.isNotEmpty()) Icons.Default.WarningAmber else if(operations.isNotEmpty()) Icons.Default.CloudUpload else Icons.Default.CloudDone,
                             "打开同步中心：${operations.size} 项待同步，${conflicts.size} 个冲突。"+(run?.status ?: "离线草稿可用；在设置连接服务器"),
                             tint=if(conflicts.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)}
                     }
+                    if(selectionMode && batchError.isNotEmpty()) Text(batchError,Modifier.fillMaxWidth().heightIn(max=120.dp).verticalScroll(rememberScrollState()).padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                     LazyColumn(Modifier.weight(1f),state=documentListState,contentPadding=PaddingValues(start=16.dp,end=16.dp,bottom=88.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         if(visible.isEmpty()) item { Text("没有匹配文档。可离线新建，连接后同步。",Modifier.padding(24.dp)) }
-                        items(visible,key={"document:${it.id}"}) { d -> Card(Modifier.fillMaxWidth().combinedClickable(onClick={if(selection.isNotEmpty()) toggleSelection(d.id) else {selected=d.id; if(query.isNotBlank()) task { repo.preferences.save(settings.copy(recent=(listOf(query)+settings.recent.split('\n')).filter { it.isNotBlank() }.distinct().take(10).joinToString("\n"))) }; task {repo.load(d.id)}}},onLongClick={toggleSelection(d.id)})) {
+                        items(visible,key={"document:${it.id}"}) { d -> Card(Modifier.fillMaxWidth().combinedClickable(enabled=!batchBusy,onClick={if(selectionMode) toggleSelection(d.id) else if(selected!=d.id) {releaseInput();selected=d.id; if(query.isNotBlank()) task { repo.preferences.save(settings.copy(recent=(listOf(query)+settings.recent.split('\n')).filter { it.isNotBlank() }.distinct().take(10).joinToString("\n"))) }; task {repo.load(d.id)}}},onLongClick={releaseInput();selected=null;toggleSelection(d.id)})) {
                             Row(Modifier.padding(12.dp)) {
-                                if(selection.isNotEmpty()) Checkbox(d.id in selection,{toggleSelection(d.id)})
+                                if(selectionMode) Checkbox(d.id in selection,{toggleSelection(d.id)},enabled=!batchBusy)
                                 Column(Modifier.weight(1f)) {
                                 Text(searchHighlight((if(d.pinned) "★ " else "")+d.name,query),fontWeight=FontWeight.SemiBold)
                                 Text(searchHighlight(d.summary.ifBlank { "空文档" },query),maxLines=2,style=MaterialTheme.typography.bodyMedium)
@@ -135,12 +227,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                                     if(excerpt.isNotEmpty()) Text(searchHighlight(excerpt,query),maxLines=3,style=MaterialTheme.typography.bodySmall)
                                 }
                             }
-                                IconButton({syncOpen=true}) {Icon(
-                                    if(d.conflict || conflicts.any {it.docId==d.id}) Icons.Default.WarningAmber else if(!d.loaded) Icons.Default.CloudDownload else if(d.revision==d.syncedRevision) Icons.Default.CloudDone else Icons.Default.CloudUpload,
-                                    "${d.name}："+(if(d.conflict || conflicts.any {it.docId==d.id}) "需要处理冲突" else if(!d.loaded) "仅目录，正文未缓存" else if(d.revision==d.syncedRevision) "已同步 · "+date(d.updatedAt) else "本地已保存 · 待同步")+"；打开同步中心",
-                                    tint=if(d.conflict || conflicts.any {it.docId==d.id}) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier=Modifier.size(18.dp))}
-                                IconButton({menuDoc=d}) {Icon(Icons.Default.MoreVert,"${d.name} 的操作")} }
+                                if(!selectionMode) IconButton({menuDoc=d}) {Icon(Icons.Default.MoreVert,"${d.name} 的操作")} }
                         } }
                     }
                     }
@@ -154,23 +241,35 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
                     }
                 }
                 1 -> LazyColumn(contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    item { Text("文件夹",style=MaterialTheme.typography.titleLarge); TextButton({prompt("新建文件夹")}) {Text("新建文件夹")} }
-                    items(folders.filter { !it.deleted },key={it.id}) { f -> Card { Column(Modifier.padding(12.dp)) {
-                        Text("${f.name} · ${docs.count { it.folder==f.id && !it.deleted }} 篇")
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            TextButton({folderFilter=f.id; tab=0}) {Text("打开")}
-                            TextButton({targetFolder=f; prompt("重命名文件夹",f.name)}) {Text("改名")}
-                            TextButton({task {repo.offline(f.id) {i,n-> notify("缓存 $i/$n")}; notify("离线包已缓存")}}) {Text("离线包")}
-                            TextButton({targetFolder=f; prompt("删除文件夹")}) {Text("删除")}
+                    item(key="section:folders") {
+                        Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Text("文件夹",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                            TextButton({prompt("新建文件夹")},Modifier.heightIn(min=48.dp)) {Icon(Icons.Default.Add,null);Text("新建")}
                         }
-                    } } }
-                    item { Text("标签 · 点击筛选，改名可合并",style=MaterialTheme.typography.titleLarge) }
+                    }
+                    items(folders.filter { !it.deleted },key={"folder:${it.id}"}) { f ->
+                        OrganizationCard(f.name,docs.count {it.folder==f.id && !it.deleted},Icons.Default.Folder,
+                            onOpen={folderFilter=f.id;tab=0},
+                            onRename={targetFolder=f;prompt("重命名文件夹",f.name)},
+                            onDelete={targetFolder=f;prompt("删除文件夹")},
+                            onOffline={task {repo.offline(f.id) {i,n->notify("缓存 $i/$n")};notify("离线包已缓存")}})
+                    }
+                    item(key="section:tags") {
+                        Column(Modifier.fillMaxWidth().padding(top=8.dp)) {
+                            Box(Modifier.fillMaxWidth().heightIn(min=56.dp),contentAlignment=Alignment.CenterStart) {
+                                Text("标签",style=MaterialTheme.typography.titleLarge)
+                            }
+                            Text("点击筛选，重命名可合并标签",style=MaterialTheme.typography.bodySmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     val tags=docs.filter { !it.deleted }.flatMap { JSONArray(it.tags).strings() }.groupingBy {it}.eachCount().toSortedMap()
-                    items(tags.entries.toList(),key={it.key}) { (tag,count) -> Row(Modifier.fillMaxWidth()) {
-                        TextButton({query="tag:$tag"; tab=0},Modifier.weight(1f)) {Text("#$tag · $count")}
-                        TextButton({targetTag=tag; prompt("重命名或合并标签",tag)}) {Text("改名/合并")}
-                        TextButton({targetTag=tag; prompt("删除标签")}) {Text("删除")}
-                    } }
+                    items(tags.entries.toList(),key={"tag:${it.key}"}) { (tag,count) ->
+                        OrganizationCard("#$tag",count,Icons.Default.Label,renameLabel="重命名／合并",
+                            onOpen={query="tag:$tag";tab=0},
+                            onRename={targetTag=tag;prompt("重命名或合并标签",tag)},
+                            onDelete={targetTag=tag;prompt("删除标签")})
+                    }
                 }
                 2 -> SharesScreen(repo,settings,onError={notify(it)},onQr={qr=it},onShare={shareText(it)},onOpen={key-> docs.find {it.remoteKey==key}?.let {selected=it.id}})
                 3 -> SettingsScreen(repo,settings,onError={notify(it)},onStatus={notify(it)},onSync={syncOpen=true})
@@ -178,7 +277,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
         }
     }
     BackHandler(selected!=null) { selected=null }
-    BackHandler(selection.isNotEmpty() && moveTargets.isEmpty()) {selection=emptyList()}
+    BackHandler(selectionMode && moveTargets.isEmpty()) {if(!batchBusy) {batchDialog="";selection=emptyList();selectionMode=false}}
     menuDoc?.takeIf { dialog.isEmpty() }?.let { d -> ModalBottomSheet(onDismissRequest={menuDoc=null}) {
         LazyColumn(Modifier.navigationBarsPadding()) {
             item { Column(Modifier.padding(16.dp)) {Text(d.name,style=MaterialTheme.typography.titleLarge,maxLines=3);Text(if(d.conflict) "存在冲突" else if(d.revision!=d.syncedRevision) "本地已保存 · 待同步" else "远端已同步",style=MaterialTheme.typography.labelMedium)} }
@@ -203,7 +302,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
         }
     } }
     if(dialog=="重命名" && menuDoc!=null) RenameDocumentDialog(menuDoc!!.name,onDismiss={dialog="";menuDoc=null},onRename={name->repo.mutate(menuDoc!!.id) {it.copy(name=name)}})
-    if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档","重命名")) AlertDialog(onDismissRequest={dialog=""},title={Text(dialog)},text={
+    if(dialog.isNotEmpty() && dialog !in listOf("历史版本","导出文档","重命名")) AlertDialog(onDismissRequest={dismissDialog()},title={Text(dialog)},text={
         Column(Modifier.heightIn(max=480.dp).verticalScroll(rememberScrollState()).imePadding()) {
             when(dialog) {
                 "删除文档" -> Text("确认删除？本地保留恢复副本；远端删除会注销相关分享。")
@@ -224,7 +323,7 @@ fun AppScreen(repo: Repository,settings: Settings,dark: Boolean) {
             "分享链接" -> {val days=value.toIntOrNull() ?: error("天数无效"); require(days in 0..3650); shareText(repo.share(doc!!,days,force))}
             "重命名或合并标签","删除标签" -> {val failures=repo.renameTag(targetTag,if(type=="删除标签") null else value) {i,n-> notify("标签处理 $i/$n")}; notify("标签已在本地排队；失败 ${failures.size} 项"+failures.joinToString())}
         } }
-    }) {Text("确认")} },dismissButton={TextButton({dialog=""}) {Text("取消")}})
+    }) {Text("确认")} },dismissButton={TextButton({dismissDialog()}) {Text("取消")}})
     if(dialog=="历史版本" && menuDoc!=null) HistoryDialog(repo,menuDoc!!,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
     if(dialog=="导出文档" && menuDoc!=null) ExportDialog(menuDoc!!,settings.extension,onDismiss={dialog="";menuDoc=null},onError={notify(it)})
     if(syncOpen && conflict==null) SyncCenter(settings,timing,run?.status,docs,folders,operations,conflicts,

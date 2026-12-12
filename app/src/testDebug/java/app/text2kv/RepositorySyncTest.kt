@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.text2kv.data.*
 import app.text2kv.network.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.*
 import app.text2kv.ui.DraftWriter
@@ -42,6 +43,87 @@ class RepositorySyncTest {
     }
     private suspend fun sync() {repo.preferences.timing("test",SyncTiming());repo.sync(manual=true,uploadOnly=true)}
     private suspend fun current()=db.store().doc("d")!!
+    @Test fun batchDeleteLoadsBodyAndCommitsRecoveryWithQueue()=runBlocking {
+        seed(remote="完整远端正文")
+        db.store().put(current().copy(loaded=false,content="",baseContent=""))
+        val result=repo.batchDocuments("test",setOf("d"),BatchAction.Delete)
+        assertEquals(setOf("d"),result.succeeded)
+        assertTrue(current().deleted)
+        assertEquals("完整远端正文",current().content)
+        assertEquals("完整远端正文",db.store().history("d").first().single().content)
+        assertEquals(current().revision,db.store().operations("test").single().revision)
+    }
+    @Test fun missingBodyCannotCreateEmptyRecoveryAndOtherItemsCanSucceed()=runBlocking {
+        seed()
+        db.store().put(Document(id="missing",account="test",name="missing",remoteKey="missing",loaded=false))
+        val result=repo.batchDocuments("test",linkedSetOf("missing","d"),BatchAction.Delete)
+        assertEquals(setOf("d"),result.succeeded)
+        assertEquals(setOf("missing"),result.failures.keys)
+        assertFalse(db.store().doc("missing")!!.deleted)
+        assertTrue(db.store().history("missing").first().isEmpty())
+        assertTrue(db.store().operations("test").none {it.target=="missing"})
+    }
+    @Test fun queueFailureRollsBackDeleteAndRecoveryTogether()=runBlocking {
+        seed()
+        db.openHelper.writableDatabase.execSQL("CREATE TRIGGER fail_batch_queue BEFORE INSERT ON PendingOperation BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END")
+        val result=repo.batchDocuments("test",setOf("d"),BatchAction.Delete)
+        assertTrue(result.succeeded.isEmpty())
+        assertFalse(current().deleted);assertEquals(2,current().revision)
+        assertTrue(db.store().history("d").first().isEmpty())
+        assertEquals(2,db.store().operations("test").single().revision)
+    }
+    @Test fun accountChangeDuringBodyReadCannotDeleteOrExport()=runBlocking {
+        seed()
+        db.store().put(current().copy(loaded=false,content=""))
+        fake.onRead={repo.preferences.save(repo.settings().copy(account="other"))}
+        val result=repo.batchDocuments("test",setOf("d"),BatchAction.Delete)
+        assertTrue(result.succeeded.isEmpty());assertFalse(current().deleted)
+        assertTrue(db.store().history("d").first().isEmpty())
+    }
+    @Test fun cancellationDuringBodyReadDoesNotCreateRecovery()=runBlocking {
+        seed()
+        db.store().put(current().copy(loaded=false,content=""))
+        fake.onRead={throw kotlinx.coroutines.CancellationException("cancel")}
+        try {repo.batchDocuments("test",setOf("d"),BatchAction.Delete);fail("Must propagate cancellation")}
+        catch(_:kotlinx.coroutines.CancellationException) {}
+        assertFalse(current().deleted);assertTrue(db.store().history("d").first().isEmpty())
+    }
+    @Test fun batchTagsPreserveOtherTagsAndPinIsAnExplicitDesiredState()=runBlocking {
+        seed()
+        db.store().put(current().copy(tags="[\"保留\",\"移除\"]"))
+        repo.batchDocuments("test",setOf("d"),BatchAction.Tags(listOf("新增","保留"),false))
+        repo.batchDocuments("test",setOf("d"),BatchAction.Tags(listOf("移除"),true))
+        assertEquals(setOf("保留","新增"),JSONArray(current().tags).strings().toSet())
+        repo.batchDocuments("test",setOf("d"),BatchAction.Pin(true))
+        val revision=current().revision
+        repo.batchDocuments("test",setOf("d"),BatchAction.Pin(true))
+        assertTrue(current().pinned);assertEquals(revision,current().revision)
+        repo.batchDocuments("test",setOf("d"),BatchAction.Pin(false))
+        assertFalse(current().pinned)
+    }
+    @Test fun batchRejectsEditingConflictAndForeignAccountWithoutMutation()=runBlocking {
+        seed()
+        repo.beginEditing("d")
+        assertTrue(repo.batchDocuments("test",setOf("d"),BatchAction.Delete).succeeded.isEmpty())
+        repo.endEditing("d")
+        db.store().put(current().copy(conflict=true))
+        assertTrue(repo.batchDocuments("test",setOf("d"),BatchAction.Delete).succeeded.isEmpty())
+        assertTrue(repo.batchDocuments("other",setOf("d"),BatchAction.Delete).succeeded.isEmpty())
+        assertFalse(current().deleted);assertEquals(2,current().revision)
+        assertTrue(db.store().history("d").first().isEmpty())
+    }
+    @Test fun selectedExportRoundTripsAndMissingBodyNeverSucceeds()=runBlocking {
+        seed(local="正文")
+        val folder=repo.createFolder("分类")
+        db.store().put(current().copy(folder=folder,tags="[\"标签\"]",pinned=true))
+        val entry=Backup.parse(repo.exportDocuments("test",setOf("d"))).single()
+        assertEquals("doc",entry.name);assertEquals("正文",entry.content)
+        assertEquals("分类",entry.folder);assertTrue(entry.pinned)
+        assertEquals(listOf("标签"),JSONArray(entry.tags).strings())
+        db.store().put(Document(id="missing",account="test",name="missing",loaded=false))
+        try {repo.exportDocuments("test",setOf("d","missing"));fail("Missing body must fail the complete export")}
+        catch(_:Exception) {}
+    }
     @Test fun batchMoveQueuesEveryDocumentAndPreservesBodyAndBaseline()=runBlocking {
         val first=seed()
         val second=first.copy(id="second",name="second",remoteKey="second",content="second body")

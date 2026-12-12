@@ -2,6 +2,26 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
+## v1.0.5 交互优化与验证（2026-12-12）
+
+版本 1.0.5 / versionCode 6。发布前 GitHub MCP 读取 main，基线为 28a943fe6a6f805224a91dc31e6059b38fd2d655；远程最高标签及现有正式发布为 v1.0.4。保留并合入此前批准的 MintFold 图标、搜索清空/取消、独立多选与批量操作、导航样式及分类共用菜单。
+
+本轮有限修复：取消文档对话框同时清理来源菜单，避免菜单回弹；切换导航、打开文档和批量弹窗前释放焦点/键盘；重复点击当前导航项保留页面，已打开文档不重复加载；自动命名新建防重复点击并显示进行中反馈；批量处理中禁用最近搜索，避免筛选变化清空选择。未新增动画或被否决功能，未修改生产 Worker。
+
+首轮实际编译发现此前批量保护使用并发映射隐式 contains，Kotlin 2.0.21 拒绝该歧义；改为显式 containsKey 后重新执行完整构建。新增“编辑标签→取消后来源菜单不回弹”Compose 回归。
+
+本轮本地实际验证：
+
+- tools/local_signing.py build --source backup 串行执行 testDebugUnitTest、testReleaseUnitTest、lintDebug、lintRelease、assembleDebug、assembleRelease；最终 BUILD SUCCESSFUL in 4m 14s。既有 DPAPI 主/备份恢复及正式证书连续性检查通过，未生成或替换密钥。
+- verify_build_reports 实际统计 debug 133、release 61，均 0 failures / 0 errors / 0 skipped。debug 套件：CollapsingSearchUiTest 11、DocumentOrganizationUiTest 6、RepositorySyncTest 47，另有名称/格式/Markdown/移动/同步中心/策略/合并等测试。
+- 两变体 lint 各 0 errors、13 warnings：GradleDependency 9、DataExtractionRules 1、ObsoleteSdkInt 1、UnusedResources 1、MonochromeLauncherIcon 1。后三项来自已批准图标资源；v33 自适应资源确实包含 monochrome，lint 指向无 monochrome 的 v26 资源，仍保留警告，不宣称零警告。编译另有 Label 图标及 GET_SIGNATURES 弃用提示。
+- 本地正式 APK 12,613,360 bytes，SHA-256 ab64ef415ec1465b5a4d76a385458b5c57b458214d489d84323f18a03c29a2cc；签名校验、包名 app.text2kv、1.0.5 / code 6、minSdk 26 / targetSdk 35、非 debuggable 均通过。正式证书 SHA-256 bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf。
+- verify_project --tag v1.0.5 及 git diff --check 通过，版本/标签、wrapper 校验、Android XML、空白与凭据模式扫描通过；批量源码守卫通过。
+
+设备限制：无真机或模拟器验收。Compose/Robolectric 结果不等于触屏、输入法、返回、TalkBack、旋转或升级安装实测；没有 FPS 测量，不宣称设备流畅度已实测。批量远端仍逐文档同步，不提供跨文档事务。
+
+远程 CI、正式 Release 和公开下载独立验签结果将在发布后补记。
+
 ## v1.0.4 修复与验证（2026-12-07）
 
 版本 1.0.4 / versionCode 5，仅修改 txt2kv-publish。发布前 GitHub MCP 重读 main 为 0ff4021549a3cc5ad4be350dfee428bf28623462。以下记录本轮证据，不沿用历史版本测试结果作为本轮证明。

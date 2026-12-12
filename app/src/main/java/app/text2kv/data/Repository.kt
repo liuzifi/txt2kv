@@ -83,16 +83,86 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         enqueue()
         return f.id
     }
+    private suspend fun batchReady(account: String, id: String): Document {
+        check(settings().account == account) { "账户已切换，请重新选择文档" }
+        val d = store.doc(id) ?: error("文档已不存在")
+        check(d.account == account && !d.deleted) { "文档已改变，请重新选择" }
+        check(!d.conflict && store.conflict(id) == null) { "请先处理文档冲突" }
+        check(id !in editing && !draftTexts.containsKey(id)) { "文档正在编辑，请关闭编辑器后重试" }
+        return d
+    }
+    /** Called under syncLock: never fetch an old account's key with the new account's API. */
+    private suspend fun prepareBatchDocument(account: String, id: String): Document {
+        val d = batchReady(account, id)
+        if(!d.loaded) {
+            val s = settings()
+            check(s.account == account && s.server.isNotBlank()) { "请连接当前账户后下载正文" }
+            val api = apiFactory?.invoke(s) ?: Api(s.server, s.account, vault)
+            acceptRead(d, api.read(d.remoteKey ?: d.name))
+        }
+        return batchReady(account, id).also { check(it.loaded) { "正文未能安全加载，请重试" } }
+    }
+    /** Per-item atomicity permits partial success; cancellation propagates without empty recovery copies. */
+    suspend fun batchDocuments(account: String, ids: Set<String>, action: BatchAction,
+        onItem: (String, Boolean) -> Unit = { _, _ -> }): BatchResult = syncLock.withLock {
+        require(ids.isNotEmpty()) { "请选择文档" }
+        val targets = ids.toSet()
+        val succeeded = linkedSetOf<String>()
+        val failures = linkedMapOf<String, String>()
+        for(id in targets) {
+            try {
+                val prepared = prepareBatchDocument(account, id)
+                db.withTransaction {
+                    val d = batchReady(account, id)
+                    check(d == prepared) { "处理期间文档已改变，请重试" }
+                    check(d.loaded) { "正文尚未缓存" }
+                    val transformed = when(action) {
+                        BatchAction.Delete -> d.copy(deleted=true)
+                        is BatchAction.Pin -> d.copy(pinned=action.pinned)
+                        is BatchAction.Tags -> {
+                            val values = action.values.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                            require(values.isNotEmpty()) { "请输入至少一个标签" }
+                            val old = JSONArray(d.tags).strings()
+                            d.copy(tags=JSONArray(if(action.remove) old.filterNot { it in values } else (old + values).distinct()).toString())
+                        }
+                    }
+                    if(transformed != d) {
+                        val baseline = if(d.baseMetadata == "{}" && d.remoteKey != null) localMetadata(d).toString() else d.baseMetadata
+                        val next = transformed.copy(revision=d.revision+1,updatedAt=System.currentTimeMillis(),baseMetadata=baseline)
+                        if(action == BatchAction.Delete) store.put(HistorySnapshot(docId=id,account=account,content=d.content,source="删除恢复副本"))
+                        store.put(next)
+                        queue(next)
+                    }
+                }
+                // Queue scheduling is a hint; persisted operations remain authoritative if it fails.
+                try { enqueue() } catch(e: kotlinx.coroutines.CancellationException) { throw e } catch(_: Exception) { /* Durable queue is retained for the next sync. */ }
+                succeeded += id
+                onItem(id, true)
+            } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+            catch(e: Exception) { failures[id] = e.message ?: "操作失败，请重试"; onItem(id, false) }
+        }
+        BatchResult(succeeded, failures)
+    }
+    /** Complete, consistent snapshot or no export at all; use the existing import-compatible format. */
+    suspend fun exportDocuments(account: String, ids: Set<String>): String = syncLock.withLock {
+        require(ids.isNotEmpty()) { "请选择文档" }
+        val targets = ids.toSet()
+        for(id in targets) prepareBatchDocument(account, id)
+        db.withTransaction {
+            val docs = targets.map { batchReady(account, it) }
+            val folders = store.folders(account)
+            check(docs.all { d -> d.folder.isEmpty() || folders.any { it.id == d.folder && !it.deleted } }) { "部分分类已改变，请刷新后重试" }
+            Backup.encode(docs, folders).also { Backup.parse(it) }
+        }
+    }
     /** Capture targets before launching; one transaction either queues every move or none. */
-    suspend fun moveDocuments(account: String, ids: Set<String>, folder: String): Int {
+    suspend fun moveDocuments(account: String, ids: Set<String>, folder: String): Int = syncLock.withLock {
         require(ids.isNotEmpty()) { "请选择文档" }
         check(settings().account == account) { "账户已切换，请重新选择文档" }
         // Metadata changes must not treat an uncached body as an empty authoritative body.
         for(id in ids) {
             check(settings().account == account) { "账户已切换，请重新选择文档" }
-            val d = store.doc(id) ?: error("文档已不存在，请重新选择")
-            check(d.account == account && !d.deleted) { "文档已改变，请重新选择" }
-            if(!d.loaded) load(id)
+            prepareBatchDocument(account, id)
         }
         var changed = 0
         db.withTransaction {
@@ -101,7 +171,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             val targets = ids.map { id ->
                 val d = store.doc(id) ?: error("文档已不存在，请重新选择")
                 check(d.account == account && !d.deleted && d.loaded) { "文档未就绪，请重新选择" }
-                d
+                batchReady(account, id)
             }
             for(d in targets.filter { it.folder != folder }) {
                 val baseline = if(d.baseMetadata == "{}" && d.remoteKey != null)
@@ -111,7 +181,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             }
         }
         if(changed > 0) enqueue()
-        return changed
+        changed
     }
     suspend fun changeFolder(f: Folder, name: String = f.name, delete: Boolean = false) {
         require(name.isNotBlank())

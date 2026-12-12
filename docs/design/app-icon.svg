@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-labelledby="title"><title id="title">TEXT2KV — Mint Fold launcher icon</title><defs><g id="mark"><path fill="#061D28" d="M39,32H64L77,45V75Q77,81 71,81H39Q33,81 33,75V38Q33,32 39,32Z"/>
+<path fill="#75E2C4" d="M38,28H62L75,41V72Q75,78 69,78H38Q32,78 32,72V34Q32,28 38,28Z"/>
+<path fill="#B9F7E4" d="M62,28V36Q62,41 67,41H75Z"/>
+<path fill="#123342" d="M42,39H54Q56,39 56,41Q56,43 54,43H42Q40,43 40,41Q40,39 42,39Z"/>
+<path fill="#123342" d="M42,47H59Q61,47 61,49Q61,51 59,51H42Q40,51 40,49Q40,47 42,47Z"/>
+<path fill="#123342" d="M46,55L39,62L46,69L49,66L45,62L49,58Z"/>
+<path fill="#123342" d="M61,55L68,62L61,69L58,66L62,62L58,58Z"/>
+<path fill="#123342" d="M54,58A2,2 0,1 0,54,62A2,2 0,1 0,54,58Z M54,65A2,2 0,1 0,54,69A2,2 0,1 0,54,65Z"/></g><g id="art"><path fill="#123342" d="M0,0H108V108H0Z"/><use href="#mark"/></g><clipPath id="squircle"><rect width="108" height="108" rx="25"/></clipPath><clipPath id="circle"><circle cx="54" cy="54" r="54"/></clipPath><clipPath id="rounded"><rect width="108" height="108" rx="15"/></clipPath><g id="mono"><path fill="#D8F3E8" fill-rule="evenodd" d="M38,28H62L75,41V72Q75,78 69,78H38Q32,78 32,72V34Q32,28 38,28Z M42,39H54Q56,39 56,41Q56,43 54,43H42Q40,43 40,41Q40,39 42,39Z M42,47H59Q61,47 61,49Q61,51 59,51H42Q40,51 40,49Q40,47 42,47Z M46,55L39,62L46,69L49,66L45,62L49,58Z M61,55L68,62L61,69L58,66L62,62L58,58Z M54,58A2,2 0,1 0,54,62A2,2 0,1 0,54,58Z M54,65A2,2 0,1 0,54,69A2,2 0,1 0,54,65Z"/></g></defs><g clip-path="url(#squircle)"><use href="#art"/></g></svg>

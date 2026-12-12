@@ -33,6 +33,65 @@ class DocumentOrganizationUiTest {
     }
     @After fun close() {db.close()}
 
+    @Test fun explicitSelectionStartsEmptyAndRemovingLastItemKeepsMode() {
+        compose.setContent {MaterialTheme {AppScreen(repo,Settings(account="organize-test",syncMinutes=0),false)}}
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("first").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("多选").performClick()
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+        compose.onNodeWithContentDescription("新建文档").assertDoesNotExist()
+        compose.onNodeWithText("first").performClick()
+        compose.onNodeWithText("已选 1 篇").assertIsDisplayed()
+        compose.onNodeWithText("first").performClick()
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+        compose.onNodeWithContentDescription("全选当前结果").performClick()
+        compose.onNodeWithContentDescription("清空选择").performClick()
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+        compose.onNodeWithContentDescription("取消多选").performClick()
+        compose.onNodeWithText("多选").assertIsDisplayed()
+        compose.onNodeWithContentDescription("新建文档").assertExists()
+    }
+
+    @Test fun filterChangeClearsSelectionButKeepsSelectionMode() {
+        compose.setContent {MaterialTheme {AppScreen(repo,Settings(account="organize-test",syncMinutes=0),false)}}
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("first").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("first").performTouchInput {longClick()}
+        compose.onNodeWithText("已选 1 篇").assertIsDisplayed()
+        compose.onNodeWithText("未分组").performClick()
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+        compose.onNodeWithText("搜索或分类已改变，已清空选择").assertExists()
+    }
+
+    @Test fun batchDeleteKeepsFailedItemSelectedAndRetryOnlyDeletesThatItem() {
+        runBlocking {repo.beginEditing("second")}
+        compose.setContent {MaterialTheme {AppScreen(repo,Settings(account="organize-test",syncMinutes=0),false)}}
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("first").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("多选").performClick()
+        compose.onNodeWithContentDescription("全选当前结果").performClick()
+        compose.onNodeWithText("删除").performClick()
+        compose.onNodeWithText("删除 2 篇文档").assertExists()
+        compose.onNodeWithText("确认").performClick()
+        compose.waitUntil(10_000) {runBlocking {db.store().doc("first")!!.deleted}}
+        compose.onNodeWithText("已选 1 篇").assertIsDisplayed()
+        compose.runOnIdle {repo.endEditing("second")}
+        compose.onNodeWithText("删除").performClick()
+        compose.onNodeWithText("删除 1 篇文档").assertExists()
+        compose.onNodeWithText("确认").performClick()
+        compose.waitUntil(10_000) {runBlocking {db.store().doc("second")!!.deleted}}
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+    }
+
+    @Test fun cancellingDocumentDialogDoesNotReopenItsMenu() {
+        compose.setContent {MaterialTheme {AppScreen(repo,Settings(account="organize-test",syncMinutes=0),false)}}
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("first").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithContentDescription("first 的操作").performClick()
+        compose.onNode(hasText("编辑标签") and hasClickAction())
+            .performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("编辑标签").assertDoesNotExist()
+        compose.onNodeWithText("系统分享正文").assertDoesNotExist()
+        compose.onNodeWithContentDescription("first 的操作").assertIsDisplayed()
+    }
+
     @Test fun singleDocumentMenuOpensMovePickerAndRetainsTargetAfterMenuCloses() {
         compose.setContent {MaterialTheme {AppScreen(repo,Settings(account="organize-test",syncMinutes=0),false)}}
         compose.waitUntil(10_000) {compose.onAllNodesWithText("first").fetchSemanticsNodes().isNotEmpty()}
@@ -62,6 +121,8 @@ class DocumentOrganizationUiTest {
         compose.onAllNodesWithText("目标分类").onLast().performClick()
         compose.onNodeWithText("移动到此处").performClick()
         compose.waitUntil(10_000) {runBlocking {db.store().docs("organize-test").all {it.folder=="folder"}}}
+        compose.onNodeWithText("已选 0 篇").assertIsDisplayed()
+        compose.onNodeWithContentDescription("新建文档").assertDoesNotExist()
         compose.runOnIdle {runBlocking {
             assertEquals(2,db.store().operations("organize-test").count {it.kind=="document"})
             assertTrue(db.store().docs("organize-test").all {it.content=="正文"})

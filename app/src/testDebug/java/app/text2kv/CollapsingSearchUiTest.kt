@@ -261,5 +261,39 @@ class CollapsingSearchUiTest {
         compose.runOnIdle {assertEquals("新查询",query)}
     }
 
+    @Test fun clearButtonIsInsideFieldAndKeepsSearchFocused() {
+        content()
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        val field=compose.onNode(hasSetTextAction()).getUnclippedBoundsInRoot()
+        val clear=compose.onNodeWithContentDescription("清除搜索内容").getUnclippedBoundsInRoot()
+        val cancel=compose.onNodeWithTag("cancel-search").getUnclippedBoundsInRoot()
+        assertTrue(clear.left>=field.left && clear.right<=field.right)
+        assertTrue(cancel.left>=field.right)
+        compose.onNodeWithContentDescription("清除搜索内容").performClick()
+        compose.runOnIdle {assertEquals("",query); assertFalse(search.collapsed)}
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithContentDescription("清除搜索内容").assertDoesNotExist()
+        compose.onNodeWithText("取消").assertIsDisplayed()
+    }
+
+    @Test fun cancelExitsSearchUntilExplicitlyReopenedDespiteImeAndScroll() {
+        content()
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        ime(true)
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.runOnIdle {assertEquals("",query); assertFalse(search.focusPending)}
+        // A delayed IME update and the query reset's scroll-to-top must not reopen it.
+        ime(false)
+        ime(true)
+        compose.runOnIdle {scope.launch {list.scrollToItem(0)}; search.expand()}
+        up()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        ime(false)
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {assertFalse(search.collapsed); assertEquals("",query)}
+    }
+
     private fun runOnIdleAsserts(block: () -> Unit) = compose.runOnIdle(block)
 }

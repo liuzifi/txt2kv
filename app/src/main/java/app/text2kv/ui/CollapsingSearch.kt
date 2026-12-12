@@ -2,9 +2,15 @@ package app.text2kv.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -15,6 +21,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -39,7 +47,9 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
     /** One-shot request from the page toolbar: expand, then focus the field. */
     internal var focusPending by mutableStateOf(false)
         private set
-    val collapsed: Boolean get() = heightPx > 0f && offsetPx >= heightPx
+    // Explicit cancellation must survive scroll-to-top and delayed IME inset updates.
+    private var dismissed by mutableStateOf(false)
+    val collapsed: Boolean get() = dismissed || (heightPx > 0f && offsetPx >= heightPx)
 
     internal fun measure(height: Int) {
         heightPx = height.toFloat()
@@ -54,10 +64,17 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
         imeHeld = value
         if(heldOpen) expand()
     }
-    fun expand() { offsetPx = 0f }
+    fun expand() { if(!dismissed) offsetPx = 0f }
     fun expandAndFocus() {
+        dismissed = false
         expand()
         focusPending = true
+    }
+    internal fun dismiss() {
+        dismissed = true
+        focusPending = false
+        focusHeld = false
+        offsetPx = heightPx
     }
     internal fun consumeFocus() { focusPending = false }
 
@@ -106,6 +123,8 @@ fun CollapsingSearch(
     modifier: Modifier = Modifier
 ) {
     val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
     SideEffect { state.holdOpen(focused) }
     LaunchedEffect(state.focusPending, state.collapsed) {
@@ -125,11 +144,33 @@ fun CollapsingSearch(
             placeable.placeRelative(0, -offset)
         }
     }) {
-        OutlinedTextField(query, onQueryChange, label={ Text(label) }, singleLine=true,
-            modifier=Modifier.fillMaxWidth().padding(bottom=8.dp)
-                .focusRequester(focusRequester).onFocusEvent {
-                    focused = it.isFocused
-                    state.holdOpen(it.isFocused)
-                })
+        Row(Modifier.fillMaxWidth().padding(bottom=8.dp), verticalAlignment=Alignment.CenterVertically) {
+            OutlinedTextField(query, onQueryChange, label={ Text(label) }, singleLine=true,
+                trailingIcon={
+                    if(query.isNotEmpty()) {
+                        IconButton(onClick={
+                            onQueryChange("")
+                            focusRequester.requestFocus()
+                        }, modifier=Modifier.sizeIn(minWidth=48.dp, minHeight=48.dp)) {
+                            Icon(Icons.Default.Clear, contentDescription="清除搜索内容")
+                        }
+                    }
+                },
+                modifier=Modifier.weight(1f)
+                    .focusRequester(focusRequester).onFocusEvent {
+                        focused = it.isFocused
+                        state.holdOpen(it.isFocused)
+                    })
+            Spacer(Modifier.width(4.dp))
+            TextButton(onClick={
+                focused = false
+                focusManager.clearFocus(force=true)
+                keyboardController?.hide()
+                state.dismiss()
+                onQueryChange("")
+            }, modifier=Modifier.heightIn(min=48.dp).testTag("cancel-search")) {
+                Text("取消", maxLines=1)
+            }
+        }
     }
 }

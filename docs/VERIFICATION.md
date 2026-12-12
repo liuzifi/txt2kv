@@ -20,7 +20,14 @@
 
 设备限制：无真机或模拟器验收。Compose/Robolectric 结果不等于触屏、输入法、返回、TalkBack、旋转或升级安装实测；没有 FPS 测量，不宣称设备流畅度已实测。批量远端仍逐文档同步，不提供跨文档事务。
 
-远程 CI、正式 Release 和公开下载独立验签结果将在发布后补记。
+远程发布与独立下载复验（2026-12-12）：
+
+- 发布源码提交 5a991c892f93ad45e2e5139c119771ceb66f57e6 已普通快进上传 main，GitHub MCP 重读一致；v1.0.5 标签创建后 API 重读确认指向同一提交。
+- Android CI 成功：https://github.com/liuzifi/txt2kv/actions/runs/48973347144 。云端执行调试测试、lint、构建、APK 验签及报告上传成功。
+- 正式签名发布成功：https://github.com/liuzifi/txt2kv/actions/runs/48973375569 。云端调试/正式测试、两变体 lint、正式构建、证书连续性及包名版本校验、发布资产及下载校验全部成功。
+- 正式发布：https://github.com/liuzifi/txt2kv/releases/tag/v1.0.5 。APK：https://github.com/liuzifi/txt2kv/releases/download/v1.0.5/text2kv-v1.0.5.apk 。README 顶部版本及 latest 链接已更新。
+- tools/verify_remote_release.py --version 1.0.5 --code 6 从无认证公开 latest 地址重新下载 APK、版本清单与 SHA256SUMS，独立验证通过。公开 APK 12,613,360 bytes；SHA-256 0d70189de724c927b032123692b3e739a23b02860a8ff4b85ef2a5a90cbb6d1e。清单哈希、apksigner、app.text2kv、1.0.5 / code 6、minSdk 26 / targetSdk 35、非 debuggable 及证书连续性全部通过。
+- 公开产物与本地产物哈希分别记录，不假设不同环境构建逐字节一致；两者证书均为既有正式证书，未替换签名。无设备更新安装或流畅度实测。
 
 ## v1.0.4 修复与验证（2026-12-07）
 

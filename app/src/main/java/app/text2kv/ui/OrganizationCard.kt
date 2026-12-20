@@ -30,7 +30,7 @@ fun OrganizationCard(
     onOffline: (() -> Unit)? = null
 ) {
     var expanded by remember(name) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) {
+    AppCard(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment=Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min=64.dp).clickable(onClick=onOpen).padding(8.dp),
                 verticalAlignment=Alignment.CenterVertically) {

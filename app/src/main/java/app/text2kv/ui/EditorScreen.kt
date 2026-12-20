@@ -96,7 +96,7 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
         else if(event.key==Key.Enter && !event.isShiftPressed && value.selection.collapsed) {apply(Formatting.newline(value.text,value.selection.start));true} else false
     }) {
         val clipboard=LocalClipboardManager.current
-        TopAppBar(title={
+        CompactTopBar(title={
             Row(Modifier.heightIn(min=48.dp).clickable(role=androidx.compose.ui.semantics.Role.Button,onClickLabel="重命名文档") {renameOpen=true},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
                 Text(doc.name,Modifier.weight(1f,false),maxLines=1,overflow=TextOverflow.Ellipsis)
                 Spacer(Modifier.width(4.dp)); Icon(Icons.Default.Edit,"编辑文档名",Modifier.size(18.dp))
@@ -156,10 +156,12 @@ fun EditorScreen(repo: Repository,doc: Document,settings: Settings,dark: Boolean
             }
             if(mode=="split" && !split) Text("窄屏使用单栏；点击预览切换",Modifier.padding(8.dp),style=MaterialTheme.typography.labelSmall)
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            TextButton({undoAction()},enabled=undo.isNotEmpty()) {Text("撤销")}; TextButton({redoAction()},enabled=redo.isNotEmpty()) {Text("重做")}
-            listOf("粗体","斜体","高亮","任务").forEach { name -> TextButton({command(name)},enabled=value.composition==null) {Text(name)} }
-            TextButton({more=true}) {Text("更多格式")}
+        Surface(color=MaterialTheme.colorScheme.surface,tonalElevation=0.dp) {
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState())) {
+                TextButton({undoAction()},enabled=undo.isNotEmpty()) {Text("撤销")}; TextButton({redoAction()},enabled=redo.isNotEmpty()) {Text("重做")}
+                listOf("粗体","斜体","高亮","任务").forEach { name -> TextButton({command(name)},enabled=value.composition==null) {Text(name)} }
+                TextButton({more=true}) {Text("更多格式")}
+            }
         }
     }
     if(more) ModalBottomSheet(onDismissRequest={more=false}) {

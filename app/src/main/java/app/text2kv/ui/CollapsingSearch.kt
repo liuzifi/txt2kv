@@ -37,6 +37,9 @@ import kotlin.math.roundToInt
  */
 @Stable
 class CollapsingSearchState internal constructor(private val listState: LazyListState) {
+    /** Explicit user intent owned by the toolbar search button; closed until opened. */
+    var visible by mutableStateOf(false)
+        private set
     var offsetPx by mutableFloatStateOf(0f)
         private set
     var heightPx by mutableFloatStateOf(0f)
@@ -47,9 +50,7 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
     /** One-shot request from the page toolbar: expand, then focus the field. */
     internal var focusPending by mutableStateOf(false)
         private set
-    // Explicit cancellation must survive scroll-to-top and delayed IME inset updates.
-    private var dismissed by mutableStateOf(false)
-    val collapsed: Boolean get() = dismissed || (heightPx > 0f && offsetPx >= heightPx)
+    val collapsed: Boolean get() = !visible || (heightPx > 0f && offsetPx >= heightPx)
 
     internal fun measure(height: Int) {
         heightPx = height.toFloat()
@@ -64,31 +65,36 @@ class CollapsingSearchState internal constructor(private val listState: LazyList
         imeHeld = value
         if(heldOpen) expand()
     }
-    fun expand() { if(!dismissed) offsetPx = 0f }
-    fun expandAndFocus() {
-        dismissed = false
-        expand()
+    /** Unfold a visible field; automatic hooks never reopen a closed one. */
+    fun expand() { if(visible) offsetPx = 0f }
+    /** Toolbar entry: reveal the field and focus it. */
+    fun open() {
+        visible = true
+        offsetPx = 0f
         focusPending = true
     }
-    internal fun dismiss() {
-        dismissed = true
+    /** Explicit close must survive scroll-to-top, focus/IME callbacks and delayed IME updates. */
+    fun close() {
+        visible = false
         focusPending = false
         focusHeld = false
         offsetPx = heightPx
     }
+    /** Folded-by-scroll still counts as shown, so the next tap reopens instead of clearing. */
+    fun toggle() { if(collapsed) open() else close() }
     internal fun consumeFocus() { focusPending = false }
 
     // Observe, rather than consume, drag deltas: the LazyColumn keeps its own scroll position.
     val connection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if(source != NestedScrollSource.UserInput) return Offset.Zero
+            if(!visible || source != NestedScrollSource.UserInput) return Offset.Zero
             // Dragging down at the top always restores the field, folded or not.
             if(heldOpen || (!listState.canScrollBackward && available.y > 0f)) expand()
             else offsetPx = (offsetPx - available.y).coerceIn(0f, heightPx)
             return Offset.Zero
         }
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if(!listState.canScrollBackward) expand()
+            if(visible && !listState.canScrollBackward) expand()
             return Offset.Zero
         }
     }
@@ -108,6 +114,26 @@ fun rememberCollapsingSearchState(listState: LazyListState): CollapsingSearchSta
 
 /** Attach only to the list pane, never to the adjacent editor on wide screens. */
 fun Modifier.collapsingSearchScroll(state: CollapsingSearchState): Modifier = nestedScroll(state.connection)
+
+/**
+ * Toolbar entry shared by the document and share pages. The first tap opens and focuses the
+ * field; a tap while it is shown closes it, hides the keyboard and clears the query so no
+ * invisible filter remains. A field folded by scrolling is still "shown", so that tap reopens it.
+ */
+@Composable
+fun rememberSearchToggle(state: CollapsingSearchState, clearQuery: () -> Unit): () -> Unit {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    return {
+        val closing = !state.collapsed
+        if(closing) {
+            focusManager.clearFocus(force=true)
+            keyboardController?.hide()
+        }
+        state.toggle()
+        if(closing) clearQuery()
+    }
+}
 
 /**
  * Height-safe collapsing field. While folded it composes nothing: no zero-height wrapper with a
@@ -166,7 +192,7 @@ fun CollapsingSearch(
                 focused = false
                 focusManager.clearFocus(force=true)
                 keyboardController?.hide()
-                state.dismiss()
+                state.close()
                 onQueryChange("")
             }, modifier=Modifier.heightIn(min=48.dp).testTag("cancel-search")) {
                 Text("取消", maxLines=1)

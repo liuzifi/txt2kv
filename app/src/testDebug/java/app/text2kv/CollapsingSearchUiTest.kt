@@ -62,7 +62,7 @@ class CollapsingSearchUiTest {
                 Column(Modifier.width(360.dp).height(560.dp).collapsingSearchScroll(search)) {
                     Row(Modifier.fillMaxWidth().height(56.dp)) {
                         Spacer(Modifier.weight(1f))
-                        IconButton({search.expandAndFocus()}) {Icon(Icons.Default.Search,"工具栏搜索")}
+                        IconButton(rememberSearchToggle(search) {query=""}) {Icon(Icons.Default.Search,"工具栏搜索")}
                     }
                     CollapsingSearch(query,{query=it},"搜索",search)
                     Text("计数行",Modifier.fillMaxWidth().height(40.dp))
@@ -89,6 +89,24 @@ class CollapsingSearchUiTest {
         compose.runOnIdle { assertEquals("IME insets must reach the real component",visible,imeVisible) }
     }
 
+    private fun openField() {
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        compose.waitForIdle()
+    }
+
+    /** Toolbar open followed by focus/IME release: a visible but unfocused field, as on entry before. */
+    private fun openUnfocused() {
+        openField()
+        // Hand focus to the list explicitly. clearFocus alone lets the host view request
+        // focus again in Robolectric and Compose restores the previously focused field.
+        compose.runOnIdle {
+            focus.clearFocus(force=true)
+            listFocus.requestFocus()
+        }
+        compose.waitForIdle()
+        ime(false)
+    }
+
     private fun up() {
         compose.onNodeWithTag("list").performTouchInput {
             swipe(start=center.copy(y=height*0.8f),end=center.copy(y=height*0.2f),durationMillis=600)
@@ -106,6 +124,7 @@ class CollapsingSearchUiTest {
 
     @Test fun upwardDragCollapsesWithinBoundsAndRetainsQuery() {
         content()
+        openUnfocused()
         up()
         // The field is gone, not merely clipped, so no empty strip and no stray button remain.
         compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
@@ -124,6 +143,7 @@ class CollapsingSearchUiTest {
 
     @Test fun foldedFieldReleasesItsHeightAndGrowsTheListViewport() {
         content()
+        openUnfocused()
         val expandedTop=listTop(); val expandedHeight=listHeight()
         assertEquals(expandedTop,compose.onNodeWithTag("row-0").getUnclippedBoundsInRoot().top.value,1f)
         compose.runOnIdle {
@@ -149,6 +169,7 @@ class CollapsingSearchUiTest {
 
     @Test fun expandedFieldMatchesMeasuredHeight() {
         content()
+        openField()
         compose.runOnIdle {assertFalse(search.collapsed); assertTrue(search.heightPx>0f)}
         val bounds=compose.onNodeWithTag("collapsing-search").getUnclippedBoundsInRoot()
         compose.runOnIdle {assertEquals(fieldHeightDp(),blockHeight(bounds),1f)}
@@ -156,6 +177,7 @@ class CollapsingSearchUiTest {
 
     @Test fun toolbarEntryReopensAndFocusesWithoutMovingTheList() {
         content()
+        openUnfocused()
         up()
         compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         var index=0; var offset=0
@@ -176,6 +198,7 @@ class CollapsingSearchUiTest {
 
     @Test fun downwardDragExpandsBeforeReachingTop() {
         content()
+        openUnfocused()
         repeat(3) {up()}
         compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.onNodeWithTag("list").performTouchInput {
@@ -191,6 +214,7 @@ class CollapsingSearchUiTest {
 
     @Test fun returningToTopExpandsWithoutChangingQuery() {
         content()
+        openUnfocused()
         up()
         compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         compose.runOnIdle {scope.launch {list.scrollToItem(0)}}
@@ -206,6 +230,7 @@ class CollapsingSearchUiTest {
 
     @Test fun heldOpenForImeRejectsCollapseUntilReleased() {
         content()
+        openUnfocused()
         up()
         compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
         ime(true)
@@ -225,6 +250,7 @@ class CollapsingSearchUiTest {
 
     @Test fun programmaticScrollDoesNotCollapseSearch() {
         content()
+        openUnfocused()
         compose.runOnIdle { scope.launch { list.scrollToItem(20,17) } }
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
@@ -240,6 +266,7 @@ class CollapsingSearchUiTest {
 
     @Test fun editingQueryDoesNotLetComponentResetOrClearList() {
         content()
+        openUnfocused()
         up()
         compose.onNodeWithContentDescription("工具栏搜索").performClick()
         var index=0; var offset=0
@@ -293,6 +320,53 @@ class CollapsingSearchUiTest {
         compose.onNodeWithContentDescription("工具栏搜索").performClick()
         compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
         compose.runOnIdle {assertFalse(search.collapsed); assertEquals("",query)}
+    }
+
+    @Test fun defaultClosedAndToolbarTogglesOpenThenClosed() {
+        content()
+        // Closed on entry: no field, nothing focused, no height reserved.
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle {assertTrue(search.collapsed); assertFalse(search.visible); assertEquals("保留的查询",query)}
+        // First tap opens and focuses the existing query.
+        openField()
+        compose.onNodeWithTag("collapsing-search").assertIsDisplayed().assertHeightIsAtLeast(40.dp)
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {assertTrue(search.visible); assertFalse(search.collapsed); assertEquals("保留的查询",query)}
+        // Second tap on the same button closes it and clears the query.
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).assertDoesNotExist()
+        compose.runOnIdle {
+            assertFalse(search.visible); assertTrue(search.collapsed)
+            assertFalse(search.focusPending)
+            assertEquals("",query)
+        }
+        // Late IME updates and scroll-to-top must not reopen a closed field.
+        ime(true)
+        up()
+        compose.runOnIdle {scope.launch {list.scrollToItem(0)}; search.expand()}
+        compose.waitForIdle()
+        ime(false)
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.runOnIdle {assertFalse(search.visible); assertTrue(search.collapsed)}
+    }
+
+    @Test fun foldedSearchReopensOnToolbarTapBeforeClosing() {
+        content()
+        openUnfocused()
+        up()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.runOnIdle {assertTrue(search.visible); assertTrue(search.collapsed)}
+        // Folded by scrolling is not closed: the first tap restores it instead of clearing.
+        openField()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().assertIsFocused()
+        compose.runOnIdle {assertTrue(search.visible); assertFalse(search.collapsed); assertEquals("保留的查询",query)}
+        compose.onNodeWithContentDescription("工具栏搜索").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("collapsing-search").assertDoesNotExist()
+        compose.runOnIdle {assertFalse(search.visible); assertTrue(search.collapsed); assertEquals("",query)}
     }
 
     private fun runOnIdleAsserts(block: () -> Unit) = compose.runOnIdle(block)

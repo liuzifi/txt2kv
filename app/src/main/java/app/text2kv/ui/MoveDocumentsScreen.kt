@@ -49,8 +49,8 @@ fun MoveDocumentsScreen(
     BackHandler { if(!busy) onDismiss() }
     Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-                TopAppBar(title={ Text("移动到") },navigationIcon={
+            Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+                CompactTopBar(title={ Text("移动到") },navigationIcon={
                     IconButton(onClick=onDismiss,enabled=!busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回") }
                 },actions={
                     TextButton(onClick={ creating=true; error=null },enabled=!busy) {

@@ -14,11 +14,12 @@ import hashlib
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+from paths import ANDROID_TOOLS
 
 MANIFEST = 'https://dl.google.com/android/repository/repository2-1.xml'
 BASE = 'https://dl.google.com/android/repository/'
 root = Path(__file__).resolve().parents[1]
-tools = root / '.local-tools'
+tools = ANDROID_TOOLS
 sdk = tools / 'android-sdk'
 
 NS_COMMON = 'http://schemas.android.com/repository/android/common/02'

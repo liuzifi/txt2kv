@@ -4,8 +4,9 @@ import hashlib
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+from paths import ANDROID_TOOLS
 root=Path(__file__).resolve().parents[1]
-tools=root/'.local-tools'
+tools=ANDROID_TOOLS
 sdk=tools/'android-sdk'
 sdk.mkdir(exist_ok=True)
 def install(manifest,package,destination):

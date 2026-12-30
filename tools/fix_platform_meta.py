@@ -8,9 +8,10 @@ the metadata always matches the actual files on disk.
 """
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from paths import ANDROID_TOOLS
 
 root = Path(__file__).resolve().parents[1]
-sdk = root / '.local-tools/android-sdk'
+sdk = ANDROID_TOOLS / 'android-sdk'
 
 NS_COMMON = 'http://schemas.android.com/repository/android/common/02'
 NS_GENERIC = 'http://schemas.android.com/repository/android/generic/02'

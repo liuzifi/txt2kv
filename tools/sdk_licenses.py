@@ -9,9 +9,10 @@ from pathlib import Path
 import hashlib
 import urllib.request
 import xml.etree.ElementTree as ET
+from paths import ANDROID_TOOLS
 
 root = Path(__file__).resolve().parents[1]
-sdk = root / '.local-tools/android-sdk'
+sdk = ANDROID_TOOLS / 'android-sdk'
 manifest = urllib.request.urlopen(
     'https://dl.google.com/android/repository/repository2-1.xml', timeout=60
 ).read()

@@ -10,13 +10,13 @@
 
 公开证书 SHA-256：bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf。
 
-私密材料位于项目外的 `txt2kv-signing-private` 与 `txt2kv-signing-backup` 目录。每份包括密码加密的密钥库、Windows DPAPI CurrentUser 保护的凭据、公开元数据和恢复说明。目录关闭 ACL 继承，仅当前用户及 SYSTEM 拥有访问权限。密码分别由密码学安全随机源生成，不在代码、命令行、文档或环境配置文件中保存明文。
+私密材料位于项目内的 `signing/private` 与 `signing/backup` 目录（已在 `.gitignore` 中排除，绝不提交）。每份包括密码加密的密钥库、Windows DPAPI CurrentUser 保护的凭据、公开元数据和恢复说明。目录关闭 ACL 继承，仅当前用户及 SYSTEM 拥有访问权限。密码分别由密码学安全随机源生成，不在代码、命令行、文档或环境配置文件中保存明文。
 
 **两份位于同一台机器，不是异地备份。** DPAPI 凭据要求原 Windows 用户配置及其 DPAPI 主密钥；账户密码被管理员重置、用户配置丢失、系统重装或机器损坏可能使两份同时无法恢复。当前没有生成跨机器便携密码托管。停用本机前，应另行准备受保护的离线灾难恢复方案，并实际演练；不要把加密凭据文件单独当作可移植密码备份。
 
 ## 本地工具
 
-持久工具：[local_signing.py](../tools/local_signing.py)，不包含私密值。只在 Windows 上运行，使用现有隔离 JDK/SDK；不上传、不调用 GitHub，不修改系统工具链。
+持久工具：[local_signing.py](../tools/local_signing.py)，不包含私密值。只在 Windows 上运行，使用 `C:\android-tools` 统一提供的隔离 JDK 17 / Android SDK / Gradle（可通过环境变量 `ANDROID_TOOLS_HOME` 覆盖）；不上传、不调用 GitHub，不修改系统工具链。
 
 在项目根目录通过无启动配置的 Git Bash 边界设置 UTF-8 后运行：
 
@@ -25,7 +25,7 @@ python tools/local_signing.py verify
 python tools/local_signing.py build --source backup
 ```
 
-`verify` 分别恢复两份 DPAPI 凭据、打开密钥库、用私钥生成内存 CSR、导出公开证书并比较指纹与密钥库字节，同时检查并限制目录 ACL。CSR 与密码不写盘、不打印。`build --source backup` 使用备份解密出的凭据，通过现有四项环境变量输入约定串行运行 debug/release 单元测试、debug/release lint、debug 与正式 APK 构建，随后校验签名、证书连续性、包名、版本及非 debuggable 标志，并生成本地发布资产和校验清单。本机使用已存在的 Robolectric init 脚本传递代理和原版测试运行库，关闭 Kotlin 增量编译；这些本地设置不提交、不改变 Linux CI。
+`verify` 分别恢复两份 DPAPI 凭据、打开密钥库、用私钥生成内存 CSR、导出公开证书并比较指纹与密钥库字节，同时检查并限制目录 ACL。CSR 与密码不写盘、不打印。`build --source backup` 使用备份解密出的凭据，通过现有四项环境变量输入约定串行运行 debug/release 单元测试、debug/release lint、debug 与正式 APK 构建，随后校验签名、证书连续性、包名、版本及非 debuggable 标志，并生成本地发布资产和校验清单。本地脚本复用 `C:\android-tools` 的共享依赖缓存；正式发布以 GitHub Actions `production` 环境中的签名构建与测试为准。
 
 `generate` 仅用于首次创建；只要任一签名目录存在就拒绝执行，禁止覆盖已有正式签名。不要删除已有目录以绕过保护。后续版本必须保留同一签名，否则已安装正式版无法正常升级。
 

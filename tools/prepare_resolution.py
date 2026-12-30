@@ -1,7 +1,8 @@
 """Resolve runtime/compiler artifacts while SDK packages download."""
 from pathlib import Path
+import tempfile
 root=Path(__file__).resolve().parents[1]
-script=root/'.local-tools/resolve.init.gradle'
+script=Path(tempfile.gettempdir())/'txt2kv-resolve.init.gradle'
 script.write_text('''allprojects {
     afterEvaluate { p ->
         if (p.path == ':app') {

@@ -88,7 +88,7 @@ object Markdown {
             }
         }
         if(text.contains("+++ ")) {
-            dom.getElementsByTag("p").filter { it.text().startsWith("+++ ") }.forEach { p ->
+            dom.getElementsByTag("p").toList().filter { it.text().startsWith("+++ ") }.forEach { p ->
                 val details=org.jsoup.nodes.Element("details"); details.appendElement("summary").text(p.text().removePrefix("+++ "))
                 var next=p.nextElementSibling()
                 while(next!=null && !headingTag.matches(next.tagName()) && !next.text().startsWith("+++ ")) { val following=next.nextElementSibling(); details.appendChild(next); next=following }

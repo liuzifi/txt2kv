@@ -12,9 +12,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIMARY = ROOT.parent / 'txt2kv-signing-private'
-BACKUP = ROOT.parent / 'txt2kv-signing-backup'
-JAVA = ROOT / '.local-tools/jdk-17.0.9-lite/bin'
+PRIMARY = ROOT / 'signing/private'
+BACKUP = ROOT / 'signing/backup'
+from paths import ANDROID_TOOLS
+JAVA = ANDROID_TOOLS / 'jdk-17.0.9-lite/bin'
 KEYTOOL = JAVA / 'keytool.exe'
 ALIAS = 'txt2kv-production'
 
@@ -168,7 +169,7 @@ def build(directory):
                              'testDebugUnitTest', 'testReleaseUnitTest', 'lintDebug', 'lintRelease', 'assembleDebug', 'assembleRelease'], env=env)
     if result.returncode:
         raise RuntimeError('Release Gradle checks failed')
-    sdk = ROOT / '.local-tools/android-sdk/build-tools/35.0.0'
+    sdk = ANDROID_TOOLS / 'android-sdk/build-tools/35.0.0'
     apk = ROOT / 'app/build/outputs/apk/release/app-release.apk'
     output = quiet([JAVA / 'java.exe', '-jar', sdk / 'lib/apksigner.jar', 'verify', '--verbose', '--print-certs', apk])
     text = output.decode('utf-8', errors='replace')

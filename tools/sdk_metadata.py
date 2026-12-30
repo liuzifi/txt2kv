@@ -3,8 +3,9 @@ from pathlib import Path
 import hashlib
 import urllib.request
 import xml.etree.ElementTree as ET
+from paths import ANDROID_TOOLS
 root=Path(__file__).resolve().parents[1]
-sdk=root/'.local-tools/android-sdk'
+sdk=ANDROID_TOOLS/'android-sdk'
 xml=ET.fromstring(urllib.request.urlopen('https://dl.google.com/android/repository/repository2-1.xml',timeout=60).read())
 licenses={node.attrib['id']:node.text for node in xml if node.tag.endswith('license')}
 for package,folder in [('platforms;android-35','platforms/android-35'),('build-tools;35.0.0','build-tools/35.0.0'),('platform-tools','platform-tools')]:

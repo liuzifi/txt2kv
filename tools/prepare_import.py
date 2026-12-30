@@ -33,7 +33,7 @@ def main():
     for child in list(DEST.iterdir()):
         if child.name not in ['.git', 'legacy-web']:
             shutil.move(str(child), str(legacy / child.name))
-    excluded = {'.git', '.gradle', '.kotlin', '.local-tools', 'build', '__pycache__', 'dist'}
+    excluded = {'.git', '.gradle', '.kotlin', '.local-tools', 'build', '__pycache__', 'dist', 'signing'}
     count = 0
     for directory, children, names in os.walk(ROOT):
         children[:] = [n for n in children if n not in excluded]

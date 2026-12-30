@@ -3,7 +3,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 files = {
 'gradle.properties': 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nkotlin.code.style=official\n',
-'.gitignore': '.gradle/\n.kotlin/\n**/build/\nlocal.properties\n.env\n.dev.vars\n*.jks\n*.keystore\n*.p12\n*.pem\nnode_modules/\n.wrangler/\n.local-tools/\n__pycache__/\n',
+'.gitignore': '.gradle/\n.kotlin/\n**/build/\nlocal.properties\n.env\n.dev.vars\n*.jks\n*.keystore\n*.p12\n*.pem\nnode_modules/\n.wrangler/\n.local-tools/\nsigning/\n__pycache__/\n',
 'app/src/main/AndroidManifest.xml': '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

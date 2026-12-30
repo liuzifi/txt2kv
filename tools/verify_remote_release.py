@@ -4,11 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import urllib.request
+from paths import ANDROID_TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
-# Prefer this checkout's existing SDK; retain the historical sibling fallback.
-LOCAL = ROOT if (ROOT / '.local-tools/android-sdk').is_dir() else ROOT.parent / 'txt2kv'
 VERSION = dict(line.split('=', 1) for line in (ROOT / 'version.properties').read_text().splitlines() if '=' in line)
 BASE = 'https://github.com/liuzifi/txt2kv/releases/latest/download/'
 CERT = 'bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf'
@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
     import re
     assert re.fullmatch(r'\d+\.\d+\.\d+', args.version) and args.code > 0
-    OUT = ROOT / ('dist/remote-v' + args.version)
+    OUT = Path(tempfile.gettempdir()) / ('txt2kv-remote-v' + args.version)
     asset = 'text2kv-v' + args.version + '.apk'
     OUT.mkdir(parents=True, exist_ok=True)
     for name in [asset, 'version.json', 'SHA256SUMS']:
@@ -44,8 +44,8 @@ def main():
     assert manifest['versionName'] == args.version and manifest['versionCode'] == args.code
     assert manifest['asset'] == apk.name and manifest['sha256'] == digest
     assert manifest['certificateSha256'].lower() == CERT
-    sdk = LOCAL / '.local-tools/android-sdk/build-tools/35.0.0'
-    java = LOCAL / '.local-tools/jdk-17.0.9-lite/bin/java.exe'
+    sdk = ANDROID_TOOLS / 'android-sdk/build-tools/35.0.0'
+    java = ANDROID_TOOLS / 'jdk-17.0.9-lite/bin/java.exe'
     verified = subprocess.check_output([str(java), '-jar', str(sdk / 'lib/apksigner.jar'), 'verify', '--verbose', '--print-certs', str(apk)]).decode()
     assert 'Signer #1 certificate SHA-256 digest: ' + CERT in verified
     badging = subprocess.check_output([str(sdk / 'aapt.exe'), 'dump', 'badging', str(apk)]).decode(encoding='utf-8', errors='replace')

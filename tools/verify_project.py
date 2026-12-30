@@ -27,7 +27,7 @@ def main():
     # Prune ignored directories before walking: filtering rglob results still
     # traverses live Gradle caches and Windows paths beyond MAX_PATH.
     files = []
-    excluded = {'.local-tools', '.gradle', '.git', 'build', '__pycache__'}
+    excluded = {'.local-tools', '.gradle', '.git', 'build', '__pycache__', 'signing', 'dist'}
     for directory, children, names in os.walk(str(ROOT)):
         children[:] = [name for name in children if name not in excluded and name != 'legacy-web']
         files.extend(Path(directory) / name for name in names)

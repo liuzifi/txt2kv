@@ -3,8 +3,9 @@ from pathlib import Path
 import hashlib
 import urllib.request
 import zipfile
+from paths import ANDROID_TOOLS
 root = Path(__file__).resolve().parents[1]
-tools = root / '.local-tools'
+tools = ANDROID_TOOLS
 archive = tools / 'gradle.zip'
 if not archive.exists():
     urllib.request.urlretrieve('https://services.gradle.org/distributions/gradle-8.9-bin.zip', str(archive))

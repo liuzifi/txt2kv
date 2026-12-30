@@ -18,9 +18,10 @@ The license files use the well-known acceptance hashes that
 `sdkmanager --licenses` writes, because AGP only compares hashes.
 """
 from pathlib import Path
+from paths import ANDROID_TOOLS
 
 root = Path(__file__).resolve().parents[1]
-sdk = root / '.local-tools/android-sdk'
+sdk = ANDROID_TOOLS / 'android-sdk'
 
 platform = sdk / 'platforms' / 'android-35'
 meta_path = platform / 'source.properties'

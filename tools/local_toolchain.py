@@ -3,9 +3,10 @@ from pathlib import Path
 import urllib.request
 import zipfile
 import subprocess
+from paths import ANDROID_TOOLS
 root = Path(__file__).resolve().parents[1]
-tools = root / '.local-tools'
-tools.mkdir(exist_ok=True)
+tools = ANDROID_TOOLS
+tools.mkdir(parents=True, exist_ok=True)
 url = 'https://download.bell-sw.com/java/17.0.9+11/bellsoft-jdk17.0.9+11-windows-amd64-lite.zip'
 archive = tools / 'jdk.zip'
 try:

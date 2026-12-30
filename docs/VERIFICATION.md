@@ -2,6 +2,33 @@
 
 验证日期：2026-12-06。已完成本地构建、GitHub Linux 标准 SDK 干净构建、正式签名发布及公开下载独立验签。未修改生产 Worker 服务。
 
+## v1.0.7 主题、渲染性能与不变量验证（2026-12-30）
+
+版本 1.0.7 / versionCode 8，基线 main 为 d88323198f3e9809af76d2bc1fe3801763e9d6c3（v1.0.6），发布提交 49e4653162f9c5bfc91a8d5f1e0aa060498b90b8，v1.0.7 轻量 tag 指向同一提交。普通快进，不 force、不改写历史；保留 `legacy-web`，未修改生产 Worker、绑定、数据库或服务端接口。
+
+改动摘要：
+
+- 新增 shadcn 风格语义色令牌主题 `Theme.kt`（亮/暗两套语义色、形状与排版），应用根主题切换为 `Text2KvTheme`。
+- Markdown 预编译正则并合并为单次解析（同时产出 HTML 与代码块）；编辑器预览改为 `LaunchedEffect` + 60ms 防抖 + `Dispatchers.Default`；修复含链接/图片输入绕过 Jsoup 协议清洗的快速路径缺陷（阻断 `data:` 链接与 `http:` 图片）。
+- `Formatting` 预编译正则，修复标题/列表/任务/引用切换吞掉正文行首空格；`SearchText` 空白拆分正则预编译；`Database`/`Repository` 新增 `operation(id)`、`folder(id)` 按 id 查询，消除多处账户级全量列表扫描。
+- 新增 `InvariantPropertyTest`（15 项确定性属性/小域穷举/反例测试）与 [INVARIANTS.md](INVARIANTS.md)；`DocumentOrganizationUiTest` 的移动到分类用例在点击分类前等待异步分类数据，避免时序偶发失败。
+
+本地验证（Windows，隔离工具链 `C:\android-tools`）：
+
+- `gradle --no-daemon --offline testDebugUnitTest lintDebug assembleDebug`：BUILD SUCCESSFUL。
+- JUnit XML：debug 150 tests，0 failures / 0 errors / 0 skipped（CollapsingSearchUiTest 13、DocumentNamesTest 8、DocumentOrganizationUiTest 6、FeatureGapTest 18、FormattingTest 10、InvariantPropertyTest 15、MarkdownTest 3、MoveDocumentsUiTest 2、RepositorySyncTest 47、SyncCenterUiTest 6、SyncPolicyTest 18、ThreeWayMergeTest 4）。
+- lintDebug：0 errors / 5 warnings（OldTargetApi、DataExtractionRules、ObsoleteSdkInt、UnusedResources、MonochromeLauncherIcon，均为既有非阻断警告）。
+- `tools/verify_project.py --tag v1.0.7` PASS（wrapper 校验、版本/标签、Android XML、空白与凭据模式扫描）；`git diff --check` 通过。
+- 本地未配置 `ANDROID_KEYSTORE_*` 时，正式变体任务在 Gradle 配置阶段被拒绝（不回退 debug 签名），因此本地未生成正式 APK；正式变体单测、lint、签名与发布由 CI 的 `production` 环境保护的既有正式签名 Secrets 完成。
+
+远程验证（2026-12-30）：
+
+- Android CI（push main）run 52789579783：success。
+- Signed Android release（push tag v1.0.7）run 52789622236：success。
+- `tools/verify_remote_release.py --version 1.0.7 --code 8` PASS：公开下载 `latest` 指向的 `text2kv-v1.0.7.apk`（12,662,512 bytes）、`version.json`、`SHA256SUMS`；SHA256SUMS 校验通过；APK SHA-256 `3b18989f29cea432c2b0be405fab3a0da962229ec88aa67f3adaf18d2ea2dea6`；包名 `app.text2kv`、版本 1.0.7 / code 8、minSdk 26 / targetSdk 35、非 debuggable；apksigner 验证 v2 签名，RSA 3072，证书 SHA-256 `bed0c403e1c2c57f2e930e754c203cfa43cda5b3da899e4026664df48d2fadaf`，与既有正式证书一致。
+
+未新增真机或模拟器验收；键盘、触屏、返回、TalkBack、旋转、升级安装与设备性能仍需真机验证。性能数字仅为桌面 JVM 微基准，不代表端到端提升；未以“100 倍”或“删除一半代码”作为目标或结论。
+
 ## v1.0.5 交互优化与验证（2026-12-12）
 
 版本 1.0.5 / versionCode 6。发布前 GitHub MCP 读取 main，基线为 28a943fe6a6f805224a91dc31e6059b38fd2d655；远程最高标签及现有正式发布为 v1.0.4。保留并合入此前批准的 MintFold 图标、搜索清空/取消、独立多选与批量操作、导航样式及分类共用菜单。

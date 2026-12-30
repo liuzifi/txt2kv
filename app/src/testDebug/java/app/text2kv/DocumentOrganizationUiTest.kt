@@ -104,6 +104,7 @@ class DocumentOrganizationUiTest {
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(10_000) {compose.onAllNodesWithText("已选择 1 篇文档").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithText("已选择 1 篇文档").assertIsDisplayed()
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("目标分类").fetchSemanticsNodes().isNotEmpty()}
         compose.onAllNodesWithText("目标分类").onLast().performClick()
         compose.onNodeWithText("移动到此处").performClick()
         compose.waitUntil(10_000) {runBlocking {db.store().doc("first")!!.folder=="folder"}}
@@ -118,6 +119,7 @@ class DocumentOrganizationUiTest {
         compose.onNodeWithText("已选 2 篇").assertIsDisplayed()
         compose.onNodeWithContentDescription("批量移动到").performClick()
         compose.onNodeWithText("已选择 2 篇文档").assertIsDisplayed()
+        compose.waitUntil(10_000) {compose.onAllNodesWithText("目标分类").fetchSemanticsNodes().isNotEmpty()}
         compose.onAllNodesWithText("目标分类").onLast().performClick()
         compose.onNodeWithText("移动到此处").performClick()
         compose.waitUntil(10_000) {runBlocking {db.store().docs("organize-test").all {it.folder=="folder"}}}

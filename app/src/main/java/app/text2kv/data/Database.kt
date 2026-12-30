@@ -46,9 +46,11 @@ interface Store {
     @Upsert suspend fun put(doc: Document)
     @Query("SELECT * FROM Folder WHERE account=:account") fun observeFolders(account: String): Flow<List<Folder>>
     @Query("SELECT * FROM Folder WHERE account=:account") suspend fun folders(account: String): List<Folder>
+    @Query("SELECT * FROM Folder WHERE id=:id") suspend fun folder(id: String): Folder?
     @Upsert suspend fun put(folder: Folder)
     @Query("DELETE FROM Folder WHERE id=:id") suspend fun removeFolder(id: String)
     @Query("SELECT * FROM PendingOperation WHERE account=:account ORDER BY createdAt") suspend fun operations(account: String): List<PendingOperation>
+    @Query("SELECT * FROM PendingOperation WHERE id=:id") suspend fun operation(id: String): PendingOperation?
     @Query("SELECT * FROM PendingOperation WHERE account=:account ORDER BY createdAt") fun observeOperations(account: String): Flow<List<PendingOperation>>
     @Upsert suspend fun put(operation: PendingOperation)
     @Query("DELETE FROM PendingOperation WHERE id=:id AND revision=:revision") suspend fun acknowledge(id: String, revision: Long)

@@ -5,7 +5,20 @@ data class Edit(val text: String, val start: Int, val end: Int = start)
 object Formatting {
     fun insert(text: String, start: Int, end: Int, value: String) = Edit(text.replaceRange(start,end,value),start+value.length)
     private val colors=listOf("red","blue","green","yellow","orange","purple","gray")
+    private val colorPattern=Regex("^\\[(${colors.joinToString("|")})]([\\s\\S]*)\\[/\\1]$")
     private val linePattern=Regex("^([ \\t]*)((?:>[ \\t]*)*)((?:[-*]|\\d+\\.)[ \\t]+)?(\\[[ xX]][ \\t]+)?(.*)$")
+    private val headingPrefix=Regex("^#{1,6}[ \\t]")
+    // Remove only the marker's own single separator so toggling preserves leading content spaces.
+    private val listCleanup=Regex("^(?:[-*][ \\t](?:\\[[ xX]][ \\t])?|\\d+\\.[ \\t]|>[ \\t]?)")
+    private val clearBlockPrefix=Regex("^\\s*(?:#{1,6} |[-*] (?:\\[[ xX]] )?|\\d+\\. |> )")
+    private val clearColor=Regex("\\[(red|blue|green|yellow|orange|purple|gray)](.*?)\\[/\\1]")
+    private val clearInline=Regex("(\\*\\*|~~|==|`|\\*)(.*?)\\1")
+    private val listPrefix=Regex("^[ \\t]*(?:>[ \\t]*)*[-*][ \\t]+")
+    private val orderedMarker=Regex("(\\d+)\\.([ \\t]+)")
+    private val unorderedPattern=Regex("^[-*][ \\t]")
+    private val orderedPattern=Regex("^\\d+\\.[ \\t]")
+    private val taskPattern=Regex("^[-*][ \\t]\\[[ xX]][ \\t]")
+    private val quotePattern=Regex("^>[ \\t]?")
     private fun prefix(line: String): Pair<String,String> {
         val m=linePattern.matchEntire(line)!!
         return m.groupValues.subList(1,5).joinToString("") to m.groupValues[5]
@@ -49,7 +62,7 @@ object Formatting {
         if(start==end) return wrap(text,start,end,"[$color]","[/$color]")
         val a0=minOf(start,end);val selected=text.substring(a0,maxOf(start,end))
         val core=selected.trim();val a=a0+selected.length-selected.trimStart().length;val b=a+core.length
-        val inside=Regex("^\\[(${colors.joinToString("|")})]([\\s\\S]*)\\[/\\1]$").matchEntire(core)
+        val inside=colorPattern.matchEntire(core)
         if(inside!=null && inside.groupValues[1]!=color) {
             val body=inside.groupValues[2];return Edit(text.replaceRange(a,b,"[$color]$body[/$color]"),a+color.length+2,a+color.length+2+body.length)
         }
@@ -77,18 +90,18 @@ object Formatting {
         command.startsWith("H") && command.drop(1).toIntOrNull() in 1..6 -> lines(text,start,end) { ls ->
             val prefix="#".repeat(command.drop(1).toInt())+" "
             val remove=ls.filter { it.isNotBlank() }.all { it.startsWith(prefix) }
-            ls.map { if(it.isBlank()) it else (if(remove) "" else prefix)+it.replace(Regex("^#{1,6}\\s+"),"") }
+            ls.map { if(it.isBlank()) it else if(remove) it.drop(prefix.length) else prefix+it.replace(headingPrefix,"") }
         }
         command in listOf("无序","有序","任务","引用") -> lines(text,start,end) { ls ->
-            val pattern=when(command) { "无序" -> Regex("^[-*]\\s+"); "有序" -> Regex("^\\d+\\.\\s+"); "任务" -> Regex("^[-*]\\s+\\[[ xX]]\\s+"); else -> Regex("^>\\s?") }
+            val pattern=when(command) { "无序" -> unorderedPattern; "有序" -> orderedPattern; "任务" -> taskPattern; else -> quotePattern }
             val remove=ls.filter { it.isNotBlank() }.all { pattern.containsMatchIn(it) }
             var n=0
-            ls.map { line -> if(line.isBlank()) line else { n++; val body=line.replace(Regex("^(?:[-*]\\s+(?:\\[[ xX]]\\s+)?|\\d+\\.\\s+|>\\s?)"),""); (if(remove) "" else when(command) { "无序" -> "- "; "有序" -> "$n. "; "任务" -> "- [ ] "; else -> "> " })+body } }
+            ls.map { line -> if(line.isBlank()) line else { n++; val body=line.replace(listCleanup,""); (if(remove) "" else when(command) { "无序" -> "- "; "有序" -> "$n. "; "任务" -> "- [ ] "; else -> "> " })+body } }
         }
         command=="缩进" -> lines(text,start,end) { it.map { line -> "  $line" } }
         command=="反缩进" -> lines(text,start,end) { it.map { line -> if(line.startsWith('\t')) line.drop(1) else line.drop(line.takeWhile { c -> c==' ' }.length.coerceAtMost(2)) } }
         command=="退出格式" -> block(text,end,end,"")
-        command=="清除格式" -> lines(text,start,end) { it.map { line -> line.replace(Regex("^\\s*(?:#{1,6} |[-*] (?:\\[[ xX]] )?|\\d+\\. |> )"),"").replace(Regex("\\[(red|blue|green|yellow|orange|purple|gray)](.*?)\\[/\\1]"),"$2").replace(Regex("(\\*\\*|~~|==|`|\\*)(.*?)\\1"),"$2") } }
+        command=="清除格式" -> lines(text,start,end) { it.map { line -> line.replace(clearBlockPrefix,"").replace(clearColor,"$2").replace(clearInline,"$2") } }
         command=="粗体" -> wrap(text,start,end,"**")
         command=="斜体" -> wrap(text,start,end,"*")
         command=="高亮" -> wrap(text,start,end,"==")
@@ -114,12 +127,14 @@ object Formatting {
         colors.forEach {c -> val open="[$c]";val close="[/$c]";val at=before.lastIndexOf(open)
             if(at>=0 && before.lastIndexOf(close)<at && after.contains(close)) found.add(at to Inline(open,close))
         }
-        listOf("==","~~","**").forEach {mark ->
-            val hits=Regex(Regex.escape(mark)).findAll(before).toList();val last=hits.lastOrNull()?.range?.first
+        val marks=listOf("==","~~","**")
+        for(mark in marks) {
+            var count=0; var last=-1; var from=0
+            while(true) { val at=before.indexOf(mark,from); if(at<0) break; count++; last=at; from=at+mark.length }
             val tail=after.indexOf(mark)
-            if(hits.size%2==1 && last!=null && nonSpace(last+mark.length) && tail>=0 && nonSpace(before.length+tail-1)) found.add(last to Inline(mark,mark))
+            if(count%2==1 && last>=0 && nonSpace(last+mark.length) && tail>=0 && nonSpace(before.length+tail-1)) found.add(last to Inline(mark,mark))
         }
-        val from=Regex("^[ \\t]*(?:>[ \\t]*)*[-*][ \\t]+").find(before)?.value?.length ?: 0
+        val from=listPrefix.find(before)?.value?.length ?: 0
         fun single(i: Int)=line.getOrNull(i)=='*' && line.getOrNull(i-1)!='*' && line.getOrNull(i+1)!='*'
         val stars=(from until before.length).filter {single(it)}
         val next=(before.length until line.length).firstOrNull {single(it)}
@@ -134,7 +149,7 @@ object Formatting {
         val line=text.substring(a,end)
         val match=linePattern.matchEntire(line)!!
         var marker=match.groupValues[3]
-        Regex("(\\d+)\\.([ \\t]+)").matchEntire(marker)?.let { m -> marker="${m.groupValues[1].toBigInteger()+java.math.BigInteger.ONE}.${m.groupValues[2]}" }
+        orderedMarker.matchEntire(marker)?.let { m -> marker="${m.groupValues[1].toBigInteger()+java.math.BigInteger.ONE}.${m.groupValues[2]}" }
         val pre="\n"+match.groupValues[1]+marker+(if(marker.isNotEmpty() && match.groupValues[4].isNotEmpty()) "[ ] " else "")
         val inline=inlineContinuation(text.substring(a,position),text.substring(position,end))
         // Reference inserts an empty continuation after the whole line when inside paired styles.

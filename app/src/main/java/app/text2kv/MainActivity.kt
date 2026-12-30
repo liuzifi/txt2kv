@@ -7,13 +7,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.text2kv.data.Settings
 import app.text2kv.ui.AppScreen
+import app.text2kv.ui.Text2KvTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,8 +38,8 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=Color(0xFF9CCAFF)) else lightColorScheme(primary=Color(0xFF1764C0))) {
-                AppScreen(repo,settings,dark)
+            Text2KvTheme(dark) {
+                AppScreen(repo, settings, dark)
             }
         }
     }

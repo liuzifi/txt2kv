@@ -67,11 +67,11 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         enqueue()
     }
     private suspend fun queue(d: Document) {
-        val previous=store.operations(d.account).find {it.id=="doc:${d.id}"}
+        val previous=store.operation("doc:${d.id}")
         store.put(PendingOperation("doc:${d.id}",d.account,d.id,"document",d.revision,uncertain=previous?.uncertain ?: false))
     }
     private suspend fun markUncertain(op: PendingOperation) {
-        db.withTransaction {store.operations(op.account).find {it.id==op.id}?.let {store.put(it.copy(uncertain=true))}}
+        db.withTransaction {store.operation(op.id)?.let {store.put(it.copy(uncertain=true))}}
     }
     suspend fun createFolder(name: String): String {
         require(name.isNotBlank()) { "请输入分类名称" }
@@ -187,7 +187,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         require(name.isNotBlank())
         db.withTransaction {
             store.put(f.copy(name = name.trim(), deleted = delete))
-            val old = store.operations(f.account).find { it.id == "folder:${f.id}" }
+            val old = store.operation("folder:${f.id}")
             store.put(PendingOperation("folder:${f.id}", f.account, f.id, "folder", (old?.revision ?: 0) + 1))
             if(delete) store.docs(f.account).filter { it.folder == f.id }.forEach { d -> val n = d.copy(folder = "", revision = d.revision + 1); store.put(n); queue(n) }
         }; enqueue()
@@ -300,7 +300,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
                 } catch(e: Exception) {
                     if(e is kotlinx.coroutines.CancellationException) throw e
                     db.withTransaction {
-                        val latest=store.operations(op.account).find { it.id==op.id }
+                        val latest=store.operation(op.id)
                         if(latest!=null) store.put(latest.copy(attempts=latest.attempts+1,error=if(e is ApiException) e.message.orEmpty() else "网络或本地错误；保留队列，下次先核验远端"))
                     }
                     throw e
@@ -319,7 +319,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         }
     }
     private suspend fun syncFolder(api: Api, op: PendingOperation, list: MutableList<JSONObject>) {
-        val f = store.folders(op.account).find { it.id == op.target } ?: run { store.acknowledge(op.id,op.revision); return }
+        val f = store.folder(op.target) ?: run { store.acknowledge(op.id,op.revision); return }
         var remote = f.remoteId
         if(f.deleted) {
             if(remote != null && list.any { it.getString("id") == remote }) api.request("api/folders","DELETE",json("id" to remote))
@@ -336,11 +336,11 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         }
         list.removeAll { it.optString("id") == remote }
         list.add(json("id" to remote, "name" to f.name))
-        db.withTransaction { val latest=store.folders(op.account).find { it.id==f.id }; if(latest!=null) store.put(latest.copy(remoteId=remote)); store.acknowledge(op.id,op.revision) }
+        db.withTransaction { val latest=store.folder(f.id); if(latest!=null) store.put(latest.copy(remoteId=remote)); store.acknowledge(op.id,op.revision) }
     }
     suspend fun reconcileFolder(id: String, remoteId: String) {
         val s=settings(); val remote=api().folders().first { it.getString("id")==remoteId }
-        db.withTransaction { val f=store.folders(s.account).first { it.id==id }; store.put(f.copy(remoteId=remote.getString("id"))); store.put(PendingOperation("folder:$id",s.account,id,"folder",System.currentTimeMillis())) }; enqueue()
+        db.withTransaction { val f=store.folder(id) ?: throw NoSuchElementException("Folder $id"); store.put(f.copy(remoteId=remote.getString("id"))); store.put(PendingOperation("folder:$id",s.account,id,"folder",System.currentTimeMillis())) }; enqueue()
     }
     private suspend fun syncDoc(api: Api, op: PendingOperation, list: MutableList<JSONObject>) {
         var d = store.doc(op.target) ?: run { store.acknowledge(op.id,op.revision); return }
@@ -512,7 +512,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         }
     }
     private suspend fun clearUncertain(op: PendingOperation) {
-        store.operations(op.account).find {it.id==op.id}?.let {store.put(it.copy(uncertain=false))}
+        store.operation(op.id)?.let {store.put(it.copy(uncertain=false))}
     }
     private fun metadata(item: JSONObject) = json("pinned" to item.optBoolean("pinned"),"tags" to (item.optJSONArray("tags") ?: JSONArray()),"folderId" to item.optString("folderId"))
     private suspend fun localMetadata(d: Document) = json("pinned" to d.pinned,"tags" to JSONArray(d.tags),"folderId" to remoteFolderId(d))
@@ -522,7 +522,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
         else -> a.optString(key) == b.optString(key)
     }
     private fun sameMetadata(a: JSONObject,b: JSONObject) = listOf("pinned","tags","folderId").all {equalField(a,b,it)}
-    private suspend fun remoteFolderId(d: Document): String = if(d.folder.isEmpty()) "" else store.folders(d.account).find {it.id==d.folder}?.remoteId ?: error("文件夹尚未同步")
+    private suspend fun remoteFolderId(d: Document): String = if(d.folder.isEmpty()) "" else store.folder(d.folder)?.remoteId ?: error("文件夹尚未同步")
     private suspend fun pull(api: Api, account: String, list: List<JSONObject>, folderList: List<JSONObject>) {
         val now=System.currentTimeMillis()
         for(r in folderList) {
@@ -530,7 +530,7 @@ class Repository(val db: AppDatabase, val preferences: Preferences, val vault: C
             if(existing==null) store.put(Folder(account=account,name=r.getString("name"),remoteId=id))
             else db.withTransaction {
                 val latest=store.folders(account).find {it.id==existing.id}
-                if(latest==existing && store.operations(account).none {it.target==existing.id}) store.put(latest.copy(name=r.getString("name")))
+                if(latest==existing && store.operation("folder:${existing.id}")==null) store.put(latest.copy(name=r.getString("name")))
             }
         }
         for(item in list) {

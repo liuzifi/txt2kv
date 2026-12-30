@@ -224,9 +224,16 @@ fun MarkdownPreview(text: String,dark: Boolean,fontSize: Int,modifier: Modifier=
     val imageCache=remember(context) { ImageCache(context,cacheMb) }
     val scope=rememberCoroutineScope()
     DisposableEffect(imageCache) {onDispose {imageCache.close()} }
-    val html=remember(text,dark,fontSize) {Markdown.html(text,dark,fontSize)}
-    val blocks=remember(text) {Markdown.codeBlocks(text)}
-    var showCode by remember {mutableStateOf(false)}
+    // Typing stays responsive: parse/render runs off the main thread and coalesces rapid edits.
+    var rendered by remember { mutableStateOf<Markdown.Rendered?>(null) }
+    LaunchedEffect(text, dark, fontSize) {
+        if (text.isNotEmpty()) delay(60)
+        val result = withContext(Dispatchers.Default) { Markdown.render(text, dark, fontSize) }
+        rendered = result
+    }
+    val html = rendered?.html
+    val blocks = rendered?.blocks.orEmpty()
+    var showCode by remember { mutableStateOf(false) }
     val clipboard=LocalClipboardManager.current
     var copied by remember(text) {mutableIntStateOf(-1)}
     var web by remember {mutableStateOf<WebView?>(null)}
@@ -241,7 +248,7 @@ fun MarkdownPreview(text: String,dark: Boolean,fontSize: Int,modifier: Modifier=
         }
         setOnScrollChangeListener { _,_,y,_,_ -> if(editorScroll!=null && kotlin.math.abs(editorScroll.value-y)>4 && !editorScroll.isScrollInProgress) scope.launch {editorScroll.scrollTo(y)} }
         web=this
-    } },update={view-> if(view.tag!=html) {view.tag=html;view.loadDataWithBaseURL("https://offline.invalid/",html,"text/html","UTF-8",null)} },onRelease={it.destroy()})
+    } },update={view-> if(html!=null && view.tag!=html) {view.tag=html;view.loadDataWithBaseURL("https://offline.invalid/",html,"text/html","UTF-8",null)} },onRelease={it.destroy()})
     }
     if(showCode) AlertDialog(onDismissRequest={showCode=false},title={Text("代码块 · 原生复制")},text={
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max=480.dp)) {

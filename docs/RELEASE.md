@@ -1,8 +1,8 @@
 # 正式签名与本地发布
 
-## v1.0.4 / versionCode 5
+## v1.0.7 / versionCode 8
 
-本次继续使用既有正式证书，发布目标为 liuzifi/txt2kv 的 main、v1.0.4 tag 和 latest Release。起点 main 为 0ff4021549a3cc5ad4be350dfee428bf28623462，普通快进提交，不 force 或改写历史；不修改生产 Worker。先完成本地完整测试、两变体 lint 与正式签名，再核对普通/正式 CI，实际公开下载全部资产验签。结果与哈希分别记录于 [VERIFICATION.md](VERIFICATION.md)，不混用本地与远程产物。
+本次继续使用既有正式证书，发布目标为 liuzifi/txt2kv 的 main、v1.0.7 tag 和 latest Release。起点 main 为 d88323198f3e9809af76d2bc1fe3801763e9d6c3（v1.0.6），普通快进提交，不 force 或改写历史；不修改生产 Worker。改动包含主题令牌、Markdown/格式化/搜索与按 id 查询优化、15 项属性测试及 [不变量文档](INVARIANTS.md)。本地完成 `testDebugUnitTest`、`lintDebug`、`assembleDebug` 后（正式变体任务在未配置持久签名环境时被 Gradle 配置阶段拒绝，未回退 debug 签名），由 GitHub Actions `production` 环境使用既有正式签名 Secrets 完成 `testReleaseUnitTest`、`lintRelease`、签名构建与发布，再核对 CI、公开下载资产并验签。结果与哈希记录于 [VERIFICATION.md](VERIFICATION.md)，不混用本地与远程产物。
 
 ## 当前签名
 
